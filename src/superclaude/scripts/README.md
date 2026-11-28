@@ -21,7 +21,7 @@ Run by the Claude Code hook runtime as `superclaude hook <name>` (registry: `../
 | `context_reset.py` | Reset context loader state for fresh sessions. Manual: `superclaude context reset` |
 | `file_size_guard.py` | Blocks Read on files ≥30KB to save tokens (`SUPERCLAUDE_SIZE_GUARD=0` to disable) |
 | `loop_guard.py` | Circuit breaker — blocks Edit/Write/Bash after 5 identical errors in 15 min (`SUPERCLAUDE_LOOP_GUARD=0` to disable) |
-| `destructive_guard.py` | Blocks irreversibly destructive Bash commands (`rm -rf /` or `~`, force-push to main/master) and asks on a force-push that names no branch or on `reset --hard` / `clean -f` / `branch -D`; tokenizes the command, so quoted text never matches — stdlib-only, cannot fail open on missing jq/grep |
+| `destructive_guard.py` | Blocks irreversibly destructive Bash commands (`rm -rf /` or `~`, force-push to main/master) and asks on a force-push that names no branch or on `reset --hard` / `clean -f` / `branch -D`; tokenizes the command, so a quoted mention never matches while text another program runs (`ssh host '…'`, `sh -c`) is judged — stdlib-only, cannot fail open on missing jq/grep |
 
 ### Subpackages
 
