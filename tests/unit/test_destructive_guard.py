@@ -1,0 +1,185 @@
+"""Verdict table for the tokenizing destructive_guard (review item H-5).
+
+The guard splits a Bash command into simple commands on unquoted control
+operators (``;``, ``&&``, ``||``, ``|``, ``&``, newline) and judges each one by
+its words, so quoted text never triggers and a chained or multi-line command
+cannot hide behind the first line. ``tests/unit/test_safety_hooks.py`` keeps the
+older cases and the warn tier.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from superclaude.scripts import destructive_guard
+
+_SCRIPT = (
+    Path(__file__).resolve().parents[2]
+    / "src"
+    / "superclaude"
+    / "scripts"
+    / "destructive_guard.py"
+)
+
+VERDICTS = [
+    # --- deny: rm on the filesystem root or the home directory
+    ("rm -rf /", "deny"),
+    ("rm -rf --no-preserve-root /", "deny"),
+    ("rm -fr /", "deny"),
+    ("rm -Rf /", "deny"),
+    ("rm -r -f /", "deny"),
+    ("rm --recursive --force /", "deny"),
+    ("rm -rf /*", "deny"),
+    ("rm -rf //", "deny"),
+    ("rm -rf ~", "deny"),
+    ("rm -rf ~/", "deny"),
+    ("rm -rf $HOME", "deny"),
+    ('rm -rf "$HOME"', "deny"),
+    ("rm -rf ${HOME}/", "deny"),
+    ("rm -rf /;", "deny"),
+    ("echo a; rm -rf /", "deny"),
+    ("true && rm -rf /", "deny"),
+    ("false || rm -rf /", "deny"),
+    ("cat x | rm -rf /", "deny"),
+    ("echo a\nrm -rf /", "deny"),
+    ("sudo rm -rf /", "deny"),
+    ("/bin/rm -rf /", "deny"),
+    ("(rm -rf /)", "deny"),
+    ("echo $(rm -rf /)", "deny"),
+    ("bash -c 'rm -rf /'", "deny"),
+    ("rm --no-preserve-root -rf /tmp/x", "deny"),
+    # --- deny: force push whose destination is main/master
+    ("git push --force origin main", "deny"),
+    ("git push -f origin master", "deny"),
+    ("git push origin +main", "deny"),
+    ("git push origin +refs/heads/main", "deny"),
+    ("git push origin main --force", "deny"),
+    ("git push -uf origin main", "deny"),
+    ("git push --force origin feature:main", "deny"),
+    ("git -C repo push -f origin master", "deny"),
+    ("git push origin feature +master", "deny"),
+    # --- ask: force push with no branch named
+    ("git push --force", "ask"),
+    ("git push -f origin", "ask"),
+    ("git push --force origin HEAD", "ask"),
+    # --- allow
+    ("rm -rf ./build", "allow"),
+    ("rm -rf /tmp/x", "allow"),
+    ("rm -rf ~/project/build", "allow"),
+    ("rm -r /", "allow"),  # no force flag; rm itself refuses the root
+    ("rm -f /", "allow"),  # no recursion; rm cannot remove a directory
+    ("git push -f origin feature/main-fix", "allow"),
+    ("git push --force origin master:release", "allow"),
+    ("git push --force origin main:release", "allow"),
+    ("git push origin +feature", "allow"),
+    ('git commit -m "rm -rf /"', "allow"),
+    ("git commit -m 'git push -f origin main'", "allow"),
+    ('echo "a; rm -rf /"', "allow"),
+    ("echo rm -rf /", "allow"),
+    ("echo hi # rm -rf /", "allow"),
+    ("git push origin main", "allow"),
+    ("git push --force-with-lease origin main", "allow"),
+    ("ls -la", "allow"),
+    ("", "allow"),
+]
+
+
+@pytest.mark.parametrize(("cmd", "verdict"), VERDICTS)
+def test_classify(cmd, verdict):
+    assert destructive_guard.classify(cmd) == verdict
+    assert destructive_guard.is_destructive(cmd) is (verdict == "deny")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'rm -rf /* "unterminated',  # unbalanced quote: old regex verdict
+        'echo "unterminated; rm -rf /',
+        "git push -f origin main 'oops",
+    ],
+)
+def test_unbalanced_quotes_fall_back_to_regex(cmd):
+    assert destructive_guard.classify(cmd) == "deny"
+
+
+def test_unbalanced_quote_without_regex_match_allows():
+    assert destructive_guard.classify("echo 'unterminated") == "allow"
+
+
+@pytest.mark.parametrize("value", [None, 42, ["rm", "-rf", "/"], {"a": 1}])
+def test_non_string_command_is_allow(value):
+    assert destructive_guard.classify(value) == "allow"
+    assert destructive_guard.is_destructive(value) is False
+
+
+def _run_main(monkeypatch, capsys, payload):
+    monkeypatch.delenv("SUPERCLAUDE_DESTRUCTIVE_GUARD", raising=False)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    destructive_guard.main()
+    return capsys.readouterr().out
+
+
+def test_main_asks_on_branchless_force_push(monkeypatch, capsys):
+    out = _run_main(monkeypatch, capsys, {"tool_input": {"command": "git push -f"}})
+    hso = json.loads(out)["hookSpecificOutput"]
+    assert hso["hookEventName"] == "PreToolUse"
+    assert hso["permissionDecision"] == "ask"
+    assert "main" in hso["permissionDecisionReason"]
+    assert "reversible" not in hso["permissionDecisionReason"]
+
+
+def test_main_denies_plus_refspec(monkeypatch, capsys):
+    out = _run_main(
+        monkeypatch, capsys, {"tool_input": {"command": "git push origin +main"}}
+    )
+    assert json.loads(out)["decision"] == "block"
+
+
+def test_main_silent_on_quoted_mention(monkeypatch, capsys):
+    out = _run_main(
+        monkeypatch, capsys, {"tool_input": {"command": 'git commit -m "rm -rf /"'}}
+    )
+    assert out == ""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"tool_input": None},
+        {"tool_input": "rm -rf /"},
+        {"tool_input": ["rm -rf /"]},
+        {"tool_input": {"command": None}},
+        {"tool_input": {"command": ["rm", "-rf", "/"]}},
+        {"tool_input": {"command": 7}},
+        {},
+    ],
+)
+def test_main_silent_on_malformed_tool_input(monkeypatch, capsys, payload):
+    assert _run_main(monkeypatch, capsys, payload) == ""
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"tool_input": null}',
+        '{"tool_input": {"command": ["rm", "-rf", "/"]}}',
+        '{"tool_input": "x"}',
+    ],
+)
+def test_script_exits_zero_silently_on_malformed_input(raw):
+    proc = subprocess.run(
+        [sys.executable, str(_SCRIPT)],
+        input=raw,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == ""
+    assert proc.stderr == ""
