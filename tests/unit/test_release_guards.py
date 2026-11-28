@@ -183,10 +183,14 @@ def test_release_stops_when_origin_master_moved_during_ci(tmp_path):
     ],
 )
 def test_release_guard_blocks(tmp_path, case):
+    """Each guard stops the release; the ones before `make ci` stop before it, so a
+    refused release spends no Tests run (and a later check cannot mask a lost one)."""
     proc, calls = _make(tmp_path, "release", **case)
     assert proc.returncode != 0, proc.stdout + proc.stderr
     assert not _shipped(calls), calls
     assert "unscripted" not in proc.stderr, proc.stderr
+    ran_ci = any(c[0] == "make" for c in calls)
+    assert ran_ci is ("ci_rc" in case), calls
 
 
 @pytest.mark.parametrize(
