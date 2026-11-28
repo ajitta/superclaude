@@ -1051,6 +1051,57 @@ class TestUnshippedFilesArePrunedOnUpgrade:
         assert "mine.md" in result.output
 
 
+class TestUninstallKeepsTheUsersCommands:
+    """Uninstall removes from commands/sc only what a release shipped there.
+
+    Install and verify-drift call a .md no release shipped the user's, so
+    uninstall keeps it too, names it, and removes the directory only once empty.
+    """
+
+    def _install_with(self, tmp_path, extra=()):
+        install_all(base_path=tmp_path, force=True, scope="project")
+        sc_dir = tmp_path / "commands" / "sc"
+        for name in extra:
+            (sc_dir / name).write_text("mine\n", encoding="utf-8")
+        return sc_dir
+
+    def test_user_file_survives_and_is_named(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md", "notes.txt"])
+        retired = _retired_command_names()
+        for name in retired:
+            (sc_dir / name).write_text("old body", encoding="utf-8")
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert sorted(p.name for p in sc_dir.iterdir()) == ["mine.md", "notes.txt"]
+        assert (sc_dir / "mine.md").read_text(encoding="utf-8") == "mine\n"
+        assert "not shipped by SuperClaude" in message
+        assert str(sc_dir / "mine.md") in message
+        assert str(sc_dir / "notes.txt") in message
+
+    def test_shipped_and_retired_files_go_and_the_empty_dir_with_them(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, _retired_command_names())
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert not sc_dir.exists()
+        assert not (tmp_path / "commands").exists()
+        assert "not shipped by SuperClaude" not in message
+
+    def test_dry_run_names_kept_files_and_changes_nothing(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md"])
+        before = sorted(p.name for p in sc_dir.iterdir())
+
+        _ok, message = uninstall_all(base_path=tmp_path, scope="project", dry_run=True)
+
+        assert sorted(p.name for p in sc_dir.iterdir()) == before
+        assert "[DRY-RUN] Would keep" in message
+        assert "not shipped by SuperClaude" in message
+        assert str(sc_dir / "mine.md") in message
+
+
 class TestHookCommandsCarryNoMachineBytes:
     """The registration is the same bytes on every machine, at every scope.
 
