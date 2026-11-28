@@ -1614,7 +1614,15 @@ def test_inner_hook_with_non_string_leaf_is_not_ours(hook) -> None:
 
 
 @pytest.mark.parametrize(
-    "entry", [{"hooks": "x"}, {"hooks": {}}, {"hooks": ["x"]}, {"_comment": 5}]
+    "entry",
+    [
+        {"hooks": "x"},
+        {"hooks": {}},
+        {"hooks": ["x"]},
+        {"hooks": None},
+        {"hooks": 5},
+        {"_comment": 5},
+    ],
 )
 def test_hook_entry_with_wrong_shape_is_not_ours(entry) -> None:
     from superclaude.utils import is_superclaude_hook
