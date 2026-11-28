@@ -325,10 +325,29 @@ def uninstall(
         superclaude uninstall --remove-mcp     # Also remove superclaude-registered MCP servers
     """
     keep_mcp = not remove_mcp
+    from superclaude.utils import detect_scope
+
     from .install_inventory import uninstall_all
-    from .install_paths import get_base_path
+    from .install_paths import found_installs_lines, get_base_path, has_install
 
     base_path = get_base_path(scope)
+
+    # Project and local share ./.claude, so the install there may be the other
+    # scope's. `uninstall --scope local` over a committed project install
+    # deleted its content, left its settings.json hooks and CLAUDE.md import,
+    # and reported "0 failed" (review C-2). Same guard as `update`; a dry run
+    # refuses too, since the real run would.
+    found = scope
+    if scope != "user" and has_install(base_path):
+        found = detect_scope(base_path.parent)
+    if found != scope:
+        click.echo(
+            f"❌ The install at {base_path} is a {found} install, not {scope}; "
+            "uninstall removes an install only at its own scope."
+        )
+        for line in found_installs_lines("uninstall"):
+            click.echo(line)
+        sys.exit(1)
 
     if dry_run:
         click.echo(f"🔍 Dry-run mode: Showing what would be removed (scope: {scope})\n")

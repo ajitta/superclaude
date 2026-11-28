@@ -21,8 +21,13 @@ def _isolated_git_config(isolated_git_config) -> None:
 
 
 @pytest.fixture
-def non_git_dir(tmp_path: Path) -> Path:
-    """A directory with no ``.git`` at all."""
+def non_git_dir(tmp_path: Path, monkeypatch) -> Path:
+    """A directory with no ``.git`` at all, and none above it.
+
+    The resolver walks up to an enclosing repository, so the ceiling keeps a
+    developer's repository around the temp directory out of the answer.
+    """
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     return tmp_path
 
 
@@ -53,22 +58,26 @@ class TestResolveGitExcludeFile:
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
         result = _resolve_git_exclude_file(git_repo)
-        assert result == git_repo / ".git" / "info" / "exclude"
+        assert result == (git_repo / ".git" / "info" / "exclude", "")
 
     def test_non_git_dir_returns_none(self, non_git_dir: Path):
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
         assert _resolve_git_exclude_file(non_git_dir) is None
 
-    def test_a_subdirectory_of_a_repository_is_not_a_root(self, git_repo: Path):
-        """``git rev-parse`` would walk up to the enclosing repository; its
-        exclude file is not this project's (the block's patterns are
-        root-relative), so a root without its own ``.git`` is not git."""
+    def test_a_subdirectory_resolves_to_the_enclosing_repository(self, git_repo: Path):
+        """A root inside a repository is that repository's: git reads only the
+        top level's exclude file, so the block goes there, its patterns
+        prefixed with the root's path from the top level (review C-1)."""
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
-        sub = git_repo / "sub"
-        sub.mkdir()
-        assert _resolve_git_exclude_file(sub) is None
+        sub = git_repo / "pkg" / "sub"
+        sub.mkdir(parents=True)
+        exclude_file, prefix = _resolve_git_exclude_file(sub)
+        assert (
+            exclude_file.resolve() == (git_repo / ".git" / "info" / "exclude").resolve()
+        )
+        assert prefix == "pkg/sub/"
 
     def test_worktree_pointer_resolves_to_the_common_info_exclude(
         self, worktree_dir: Path
@@ -79,10 +88,11 @@ class TestResolveGitExcludeFile:
         Until that day this resolver returned the per-worktree file."""
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
-        result = _resolve_git_exclude_file(worktree_dir)
+        result, prefix = _resolve_git_exclude_file(worktree_dir)
         expected = worktree_dir.parent / "main" / ".git" / "info" / "exclude"
         assert result.resolve() == expected.resolve()
         assert "worktrees" not in result.parts
+        assert prefix == ""
 
     def test_absolute_commondir_is_followed(self, worktree_dir: Path):
         """``commondir`` may be absolute (worktrees can live anywhere)."""
@@ -91,7 +101,7 @@ class TestResolveGitExcludeFile:
         commondir.write_text(f"{main_gitdir.resolve().as_posix()}\n", encoding="utf-8")
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
-        result = _resolve_git_exclude_file(worktree_dir)
+        result, _prefix = _resolve_git_exclude_file(worktree_dir)
         assert result.resolve() == (main_gitdir / "info" / "exclude").resolve()
 
     def test_pointer_without_commondir_uses_the_gitdir_itself(self, tmp_path: Path):
@@ -107,7 +117,7 @@ class TestResolveGitExcludeFile:
         assert (root / ".git").is_file()
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
-        result = _resolve_git_exclude_file(root)
+        result, _prefix = _resolve_git_exclude_file(root)
         assert result.resolve() == (gitdir / "info" / "exclude").resolve()
 
     def test_stale_commondir_returns_none_and_creates_nothing(self, worktree_dir: Path):
@@ -131,7 +141,7 @@ class TestResolveGitExcludeFile:
 
         assert _resolve_git_exclude_file(worktree_dir) is None
         ok, msg = add_git_exclude(worktree_dir)
-        assert ok and "Not a git repository" in msg
+        assert ok and "No enclosing git repository" in msg
         assert not gone.exists(), "conjured a git directory for a stale worktree"
 
     def test_stale_pointer_file_returns_none_and_creates_nothing(
@@ -148,14 +158,63 @@ class TestResolveGitExcludeFile:
 
         assert _resolve_git_exclude_file(worktree_dir) is None
         ok, msg = add_git_exclude(worktree_dir)
-        assert ok and "Not a git repository" in msg
+        assert ok and "No enclosing git repository" in msg
         assert not main.exists(), "conjured a git directory for a stale worktree"
 
-    def test_malformed_git_pointer_file_returns_none(self, tmp_path: Path):
+    def test_malformed_git_pointer_file_returns_none(self, non_git_dir: Path):
+        tmp_path = non_git_dir
         (tmp_path / ".git").write_text("not a gitdir pointer\n", encoding="utf-8")
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
         assert _resolve_git_exclude_file(tmp_path) is None
+
+
+class TestRepositorySubdirectoryInstall:
+    """Review C-1: a local install in a repository's subdirectory skipped the
+    exclude block ("Not a git repository") and doctor called it healthy, while
+    git at the top level saw every installed file as untracked."""
+
+    @staticmethod
+    def _install_local(root: Path) -> Path:
+        from superclaude.cli.install_components import install_all
+
+        base = root / ".claude"
+        ok, message = install_all(base_path=base, force=False, scope="local")
+        assert ok, message
+        return base
+
+    def test_local_install_in_repo_subdirectory_writes_prefixed_exclude(
+        self, git_repo: Path
+    ):
+        from superclaude.cli.install_git_exclude import MARKER_START
+
+        pkg = git_repo / "pkg"
+        pkg.mkdir()
+        self._install_local(pkg)
+
+        exclude = (git_repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        assert MARKER_START in exclude
+        block = exclude[exclude.index(MARKER_START) :].splitlines()
+        assert "pkg/.claude/commands/sc/" in block
+        assert "pkg/CLAUDE.local.md" in block
+        status = git("-C", str(git_repo), "status", "--porcelain").stdout
+        assert status == "", status
+
+    def test_doctor_fails_when_subdir_local_install_has_no_exclude_block(
+        self, git_repo: Path
+    ):
+        from superclaude.cli.doctor import _check_git_exclude
+        from superclaude.cli.install_git_exclude import remove_git_exclude
+
+        pkg = git_repo / "pkg"
+        pkg.mkdir()
+        base = self._install_local(pkg)
+        assert _check_git_exclude(base, "local")["passed"]
+
+        ok, message = remove_git_exclude(pkg)
+        assert ok, message
+        check = _check_git_exclude(base, "local")
+        assert not check["passed"], check
 
 
 class TestAddLocalGitExclude:
@@ -204,7 +263,7 @@ class TestAddLocalGitExclude:
 
         ok, msg = add_git_exclude(non_git_dir)
         assert ok
-        assert "Not a git repository" in msg
+        assert "No enclosing git repository" in msg
         assert not (non_git_dir / ".gitignore").exists()
 
     def test_worktree_writes_to_the_common_exclude(self, worktree_dir: Path):
