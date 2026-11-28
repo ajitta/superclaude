@@ -12,6 +12,7 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 - `superclaude install --scope local` (or `project`) in a subdirectory of a git repository writes its exclude block into the repository's `.git/info/exclude`, with patterns under the subdirectory's path (`pkg/.claude/...`). It used to print "Not a git repository (skipping exclude setup)" and succeed, so git saw every installed file as untracked, and `superclaude doctor` called the install healthy; doctor now fails when the block is missing. Outside any repository the message reads "No enclosing git repository".
 - `superclaude uninstall` refuses a scope that does not match the install in `./.claude`, as `update` does, and names the command for the install it found; `--dry-run` refuses too. `uninstall --scope local` over a project install deleted its content, left its `settings.json` hooks and `CLAUDE.md` import behind, and reported "0 failed".
+- `superclaude install`, `update` and `uninstall` refuse a settings file whose `hooks` value has the wrong shape (an array instead of an object, an event whose value is not an array, an entry or inner hook that is not an object) before they write or delete anything, and name the bad key (`hooks.Stop[0]`); `doctor` reports the same reason. Install used to copy its content and then stop on an `AttributeError` traceback, and uninstall deleted the content before it failed the same way.
 
 ## [4.34.4] - 2026-11-08
 

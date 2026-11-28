@@ -1461,3 +1461,59 @@ class TestCheckClaudeMdImport:
         has_import, message = check_claude_md_import(base, "user")
         assert not has_import
         assert "does not import" in message
+
+
+# Each hooks value Claude Code's settings schema rejects, with the key the
+# refusal has to name. The installer read every level as the right type and
+# raised AttributeError or TypeError: install after copying its content,
+# uninstall after deleting it (review v4.34.4, C-3).
+MALFORMED_HOOKS = [
+    ([], "hooks"),
+    ({"Stop": "x"}, "hooks.Stop"),
+    ({"Stop": ["echo hi"]}, "hooks.Stop[0]"),
+    ({"Stop": [{"hooks": "x"}]}, "hooks.Stop[0].hooks"),
+    ({"Stop": [{"hooks": ["x"]}]}, "hooks.Stop[0].hooks[0]"),
+]
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+@pytest.mark.parametrize(
+    ("hooks", "key"), MALFORMED_HOOKS, ids=[key for _h, key in MALFORMED_HOOKS]
+)
+def test_malformed_hooks_shapes_are_refused_before_any_write(
+    tmp_path: Path, monkeypatch, command: str, hooks, key: str
+) -> None:
+    from click.testing import CliRunner
+
+    from superclaude.cli.main import main
+    from tests.unit.cli_helpers import all_output
+    from tests.unit.test_install_upgrade_scenarios import (
+        fresh_install,
+        sandbox,
+        scope_base,
+        snapshot,
+    )
+
+    if command == "install":
+        home, project = sandbox(tmp_path, monkeypatch)
+        base = scope_base(home, project, "user")
+        args = ["install", "--scope", "user"]
+    else:
+        _home, _project, base = fresh_install(tmp_path, monkeypatch, "user")
+        args = ["uninstall", "--scope", "user", "--yes"]
+    settings = base / "settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(
+        json.dumps({"model": "opus", "hooks": hooks}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    before = snapshot(tmp_path)
+
+    result = CliRunner().invoke(main, args)
+
+    output = all_output(result)
+    assert result.exception is None or isinstance(result.exception, SystemExit), output
+    assert result.exit_code == 1, output
+    assert "Traceback" not in output, output
+    assert str(settings) in output and f"{key} is " in output, output
+    assert snapshot(tmp_path) == before
