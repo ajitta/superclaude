@@ -12,27 +12,28 @@ The command is tokenized the way a POSIX shell reads it: quotes and backslashes
 are honored, ``#`` comments are dropped, and the text is split into simple
 commands on unquoted ``;``, ``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and
 newlines. Each simple command is judged by its words, so a quoted mention
-(``git commit -m "rm -rf /"``) never triggers, and a dangerous command cannot
-hide after ``;``, ``&&`` or on a second line. ``$(...)``, backticks,
-``sh -c '...'`` and ``eval`` bodies are judged too. Launchers that run the
-rest of their words as a command (``sudo``, ``env``, ``xargs``, ``nice``,
-``timeout``, ``ssh host``, ``busybox``, ``setsid``, ``stdbuf``, ``watch``, ...)
-are stripped first, ``find ... -exec CMD ... ;`` judges ``CMD`` and
-``git rebase --exec CMD`` judges ``CMD``. For any other command that is not a
-printing or searching one (``echo``, ``grep``, ``cat``, ``git``, ...), an
-``rm`` or ``git`` word later on the line is judged as the start of an rm or
-git command (``uv run git push -f origin main``), and each argument
-holding whitespace or ``;&|`` is judged as a command line of its own (the value
-of ``--opt=value``), because that command may run it through a shell
-(``ssh host 'rm -rf /'``, ``su -c``, ``docker exec c sh -c``, ``python3 -c``).
-A heredoc body is data when a printing or reading command receives it, so
-notes about ``rm -rf /`` written with ``cat <<'EOF'`` pass; its ``$(...)`` still
-runs when the delimiter is unquoted. Any other receiver can run the body
-(``bash <<EOF``, ``python3 - <<EOF``, ``ssh host <<EOF``, ``cat <<EOF | sh``),
-so then the whole body is judged. A here-string (``bash <<< 'rm -rf /'``)
-is read the same way. A command with
-unbalanced quotes cannot be tokenized; it gets the pre-tokenizer regex verdict
-instead, which errs toward blocking.
+given to a printing command or git (``git commit -m "rm -rf /"``) passes, and
+a dangerous command cannot hide after ``;``, ``&&`` or on a second line.
+``$(...)``, backticks, ``sh -c '...'`` and ``eval`` bodies are judged too.
+Launchers that run the rest of their words as a command (``sudo``, ``env``,
+``xargs``, ``nice``, ``timeout``, ``ssh host``, ``busybox``, ``setsid``,
+``stdbuf``, ``watch``, ...) are stripped first, ``find ... -exec CMD ... ;``
+judges ``CMD`` and ``git rebase --exec CMD`` judges ``CMD``. For any other
+command that is not a printing or searching one (``echo``, ``grep``, ``cat``,
+``git``, ...), an ``rm`` or ``git`` word later on the line is judged as the
+start of an rm or git command (``uv run git push -f origin main``), and each
+argument holding whitespace or ``;&|`` is judged as a command line of its own
+(the value of ``--opt=value``), because that command may run it through a
+shell (``ssh host 'rm -rf /'``, ``su -c``, ``docker exec c sh -c``,
+``python3 -c``). So prose given to such a command is judged too:
+``gh pr create --body 'rm -rf /'`` is blocked. A heredoc body is data when a
+printing or reading command receives it, so notes about ``rm -rf /`` written
+with ``cat <<'EOF'`` pass; its ``$(...)`` still runs when the delimiter is
+unquoted. Any other receiver can run the body (``bash <<EOF``,
+``python3 - <<EOF``, ``ssh host <<EOF``, ``cat <<EOF | sh``), so then the
+whole body is judged. A here-string (``bash <<< 'rm -rf /'``) is read the
+same way. A command with unbalanced quotes cannot be tokenized; it gets the
+pre-tokenizer regex verdict instead, which errs toward blocking.
 
 Blocks (deny):
   - ``rm`` with both a recursive flag (``-r``, ``-R``, ``--recursive``, in any

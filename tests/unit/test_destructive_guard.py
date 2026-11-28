@@ -2,7 +2,8 @@
 
 The guard splits a Bash command into simple commands on unquoted control
 operators (``;``, ``&&``, ``||``, ``|``, ``&``, newline) and judges each one by
-its words, so a quoted mention never triggers and a chained or multi-line
+its words, so a quoted mention given to a printing command or git passes and a
+chained or multi-line
 command cannot hide behind the first line. An argument another program runs
 (``ssh host '...'``, ``python3 -c``) and a heredoc that a non-printing command
 receives are judged as command lines. ``tests/unit/test_safety_hooks.py`` keeps the
