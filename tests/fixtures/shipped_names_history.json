@@ -1,5 +1,5 @@
 {
- "generated_from": "git log --full-history HEAD @ 3ce65dd4",
+ "generated_from": "git log --full-history HEAD @ 1e8852b1",
  "generator": "scripts/gen_shipped_names.py (full clone only)",
  "names": {
   "agents": [
@@ -288,145 +288,145 @@
    {
     "name": "agent.md",
     "first": "c733413d",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "analyze.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "auto-improve.md",
     "first": "32892aa0",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "brainstorm.md",
     "first": "1d03832f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "build.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "business-panel.md",
     "first": "073cc80c",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "cleanup.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "design.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "document.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "estimate.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "explain.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "git.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "help.md",
     "first": "6133a892",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "implement.md",
     "first": "d04beca0",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "improve.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "index-repo.md",
     "first": "c733413d",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "index.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "init.md",
     "first": "c1470b7f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "insight.md",
     "first": "6bbae999",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "intent.md",
     "first": "7de4b521",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "load.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "plan.md",
     "first": "b933fd65",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "pm.md",
     "first": "d27c53fa",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "promote-feature.md",
     "first": "be95e896",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
@@ -438,37 +438,37 @@
    {
     "name": "recommend.md",
     "first": "0ef8ea81",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "reflect.md",
     "first": "1d03832f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "research.md",
     "first": "f7cb0f7e",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "review.md",
     "first": "3e352fbd",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "roadmap.md",
     "first": "16b89c0f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "save.md",
     "first": "1d03832f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
@@ -480,7 +480,7 @@
    {
     "name": "select-tool.md",
     "first": "1d03832f",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
@@ -510,25 +510,25 @@
    {
     "name": "spec-panel.md",
     "first": "cd572780",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "task.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "test.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
     "name": "troubleshoot.md",
     "first": "59d74b8a",
-    "last": "74853a86",
+    "last": "c1946f4a",
     "shipped_now": true
    },
    {
@@ -2135,13 +2135,19 @@
   {
    "event": "PostToolUse",
    "first": "dc6e0866",
-   "last": "9961e620",
+   "last": "f454a727",
+   "shipped_now": true
+  },
+  {
+   "event": "PostToolUseFailure",
+   "first": "f454a727",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
    "event": "PreCompact",
    "first": "f823f933",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2153,7 +2159,7 @@
   {
    "event": "SessionEnd",
    "first": "f823f933",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2189,7 +2195,7 @@
   {
    "event": "UserPromptSubmit",
    "first": "dc6e0866",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   }
  ],
@@ -2199,7 +2205,7 @@
    "entry_point": "loop_guard",
    "subcommand": "",
    "first": "e45d11ad",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2207,7 +2213,7 @@
    "entry_point": "prettier_hook",
    "subcommand": "",
    "first": "19091b37",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2215,7 +2221,15 @@
    "entry_point": "test_runner_hook",
    "subcommand": "",
    "first": "133b1f22",
-   "last": "9961e620",
+   "last": "f454a727",
+   "shipped_now": true
+  },
+  {
+   "event": "PostToolUseFailure",
+   "entry_point": "loop_guard",
+   "subcommand": "",
+   "first": "f454a727",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2223,7 +2237,7 @@
    "entry_point": "insight_writer",
    "subcommand": "harvest-from-hook",
    "first": "f823f933",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2231,7 +2245,7 @@
    "entry_point": "destructive_guard",
    "subcommand": "",
    "first": "79032ccc",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2239,7 +2253,7 @@
    "entry_point": "file_size_guard",
    "subcommand": "",
    "first": "f78fa698",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2247,7 +2261,7 @@
    "entry_point": "loop_guard",
    "subcommand": "",
    "first": "e45d11ad",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2263,7 +2277,7 @@
    "entry_point": "insight_writer",
    "subcommand": "harvest-from-hook",
    "first": "f823f933",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2271,7 +2285,7 @@
    "entry_point": "context_reset",
    "subcommand": "",
    "first": "ade32f16",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2287,7 +2301,7 @@
    "entry_point": "insight_writer",
    "subcommand": "pending-count-from-hook",
    "first": "12cbcb4f",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2295,7 +2309,7 @@
    "entry_point": "memory_staleness",
    "subcommand": "",
    "first": "01a520bc",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2303,7 +2317,7 @@
    "entry_point": "session_init",
    "subcommand": "",
    "first": "19091b37",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2319,7 +2333,7 @@
    "entry_point": "insight_writer",
    "subcommand": "request-from-hook",
    "first": "d1b4784e",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
@@ -2327,7 +2341,7 @@
    "entry_point": "context_loader",
    "subcommand": "",
    "first": "fa768869",
-   "last": "9961e620",
+   "last": "f454a727",
    "shipped_now": true
   },
   {
