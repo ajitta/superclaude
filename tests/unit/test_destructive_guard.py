@@ -66,6 +66,13 @@ VERDICTS = [
     ("git push --force origin feature:main", "deny"),
     ("git -C repo push -f origin master", "deny"),
     ("git push origin feature +master", "deny"),
+    # --- deny: only launcher stripping or the find -exec branch reaches these
+    ("sudo git push -f origin main", "deny"),
+    ("timeout 5 git push --force origin master", "deny"),
+    ("sudo sh -c 'rm -rf /'", "deny"),
+    ("xargs -0 bash -c 'rm -rf $HOME'", "deny"),
+    ("find . -exec git push -f origin main \\;", "deny"),
+    ("find . -exec sh -c 'rm -rf /' \\;", "deny"),
     # --- deny: rm behind a launcher or wrapper
     ("xargs rm -rf /", "deny"),
     ("echo | xargs rm -rf /*", "deny"),
