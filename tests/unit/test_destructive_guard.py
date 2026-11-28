@@ -175,6 +175,11 @@ VERDICTS = [
     ("ansible all -a 'rm -rf /tmp'", "allow"),
     ("ssh host 'ls -la; df -h'", "allow"),
     ("bash -o pipefail -c 'make test'", "allow"),
+    # The script is the word after the option values: bash runs `rm` alone,
+    # with `-rf` and `/` as $0 and $1.
+    ("bash -o pipefail -c rm -rf /", "allow"),
+    ("bash --rcfile x -c rm -rf /", "allow"),
+    ("bash -eo pipefail -c rm -rf /", "allow"),
     ("git rebase --exec 'make test' HEAD~3", "allow"),
     ("uv run pytest -k 'a and b'", "allow"),
     ("python3 - <<'EOF'\nprint('rm -rf /tmp/x')\nEOF", "allow"),
