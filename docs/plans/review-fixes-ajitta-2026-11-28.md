@@ -216,5 +216,13 @@ revised: 2026-11-29
 - H-5: `shlex.split` 대신 자체 토크나이저를 썼다. shlex는 `;`·`&&`·`|`·줄바꿈 분할, `$(...)`·backtick, heredoc 본문을 다루지 못한다. launcher(`sudo`, `env`, `xargs`, `find -exec`, `sh -c` 등)와 heredoc(본문은 데이터, 셸이 읽는 heredoc과 따옴표 없는 구분자의 치환은 판정) 처리를 더했다.
 - H-7: test runner 찾기는 project root에서 멈춘다. root 위 디렉터리의 `Makefile`/`package.json`(monorepo 상위 포함)은 다른 트리의 것으로 보고 실행하지 않는다.
 - 테스트 위치: 계획의 `tests/unit/scripts/test_*.py` 대신 기존 파일 옆 `tests/unit/test_destructive_guard.py`, `tests/unit/test_context_loader.py`, `tests/unit/test_loop_guard.py`에 두었다. `force_utf8_stdio`는 `scripts/utils.py`가 아니라 hook 공용 모듈 `src/superclaude/utils/__init__.py`에 있다.
-- T-8: Ruling 외에 `review.md`의 `<never>` 예외 문구와 `task.md` 정리 문구를 함께 고쳤다. 같은 규칙(task 도구 선택, 단일 작성자)을 말하는 자리라 한 곳만 고치면 서로 어긋나서다.
+- Task 8: Ruling 외에 `review.md`의 `<never>` 예외 문구와 `task.md` 정리 문구를 함께 고쳤다. 같은 규칙(task 도구 선택, 단일 작성자)을 말하는 자리라 한 곳만 고치면 서로 어긋나서다.
 - whole-branch 최종 리뷰 반영: `uninstall`도 `commands/sc`에서 출하 이름(현재+폐기)만 지우고 사용자 파일은 남겨 이름을 알린다. CHANGELOG `Upgrade:` 줄, `shipped_names_history.json` 재생성, `context_reset`의 비UTF-8 ledger, destructive_guard의 `-o` 값과 `((...))` 안 `<<`, eval의 `GIT_CEILING_DIRECTORIES`, 코드 주석의 리뷰 항목 표기 제거. 커밋 1e8852b1부터 e2a72f02까지, 그리고 재리뷰 반영(`commands/sc`에 사용자 파일만 남으면 `has_install`이 설치로 보지 않음) 6e15d9e3부터.
+- 독립 검증(`docs/analysis/review-fixes-verify-ajitta-2026-11-29.md`) 반영:
+  - I-1 (8c61b42a): `_PASSIVE`가 아닌 명령의 공백·`;&|` 인자를 명령줄로 다시 판정, heredoc은 받는 명령이 `_PASSIVE`일 때만 데이터, `_shell_c_script`가 `-o`/`-O`/`+o`/`--rcfile`/`--init-file` 값을 건너뜀. `git rebase --exec`는 git 분기에서 판정.
+  - I-2 (7b2c5ef7): push 대상에서 `refs/`, `heads/`를 차례로 뗀다.
+  - I-3 (e9be8847): update·uninstall이 `detect_scope` 전에 settings를 검사하고, `is_superclaude_*`는 문자열 아닌 leaf·list 아닌 `hooks`를 우리 것이 아니라고 본다.
+  - I-4 (9e3e093c): launcher 제거·`find -exec` 분기만 잡는 행 6개.
+  - m-1, m-2 (6a0ba587), m-4 (40410eb0), m-5: 위 Deviations 줄의 작업 이름을 "Task 8"로. m-3, m-6은 남김.
+  - P-1 (5ed2714b): `--through` spec 규칙은 review.md Spec gate에만 두고 intent Run은 그곳을 가리킨다. Step 2의 `test_through_run_handles_spec_review_findings`는 `test_through_spec_findings_rule_lives_in_the_spec_gate`로 바뀌었다.
+  - P-2 (613628fb), P-3 (7d79cb40), P-4 (b125a56b).
