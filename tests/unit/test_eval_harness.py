@@ -2171,6 +2171,24 @@ def test_git_changed_reports_the_new_name_of_a_rename(tmp_path):
     assert run_eval._git_changed(ws) == {"new name.py"}
 
 
+def test_git_changed_does_not_read_an_enclosing_repository(tmp_path):
+    """A workspace whose own .git is gone must not be graded by the repository
+    around it: git would report the outer tree's changes, or none."""
+    run_eval = _import_run_eval()
+    outer = tmp_path
+    subprocess.run(
+        ["git", "init", "-b", "main"], cwd=outer, check=True, capture_output=True
+    )
+    ws, _ = _git_ws(tmp_path)
+    import shutil
+
+    shutil.rmtree(ws / ".git")
+    (ws / "scratch.py").write_text("pass\n", encoding="utf-8")
+
+    with pytest.raises(run_eval.GitStatusError):
+        run_eval._git_changed(ws)
+
+
 def test_git_changed_fails_closed_when_git_fails(tmp_path):
     run_eval = _import_run_eval()
     ws, _ = _git_ws(tmp_path)

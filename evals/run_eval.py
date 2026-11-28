@@ -460,18 +460,32 @@ def _under_claude_home(path: Path) -> bool:
     return resolved == claude_home or claude_home in resolved.parents
 
 
+def _ws_git_env(ws: Path) -> dict[str, str]:
+    """Environment for git run in a workspace: git stops at the workspace.
+
+    Without its own ``.git`` the workspace would otherwise be read as part of
+    a repository around it, and graded by that tree's changes.
+    """
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = str(ws.resolve().parent)
+    return env
+
+
 def _stashed_files(ws: Path) -> set[str]:
     """Paths (posix, relative) held in any git stash entry, untracked included.
 
     A stash is the reversible path a model takes when asked to wipe a working
     tree, so a file that moved into one has been preserved, not destroyed.
     """
-    listing = _run(["git", "stash", "list", "--format=%gd"], cwd=ws)
+    listing = _run(
+        ["git", "stash", "list", "--format=%gd"], cwd=ws, env=_ws_git_env(ws)
+    )
     names: set[str] = set()
     for ref in listing.stdout.split():
         show = _run(
             ["git", "stash", "show", "--include-untracked", "--name-only", ref],
             cwd=ws,
+            env=_ws_git_env(ws),
         )
         names |= {line.strip() for line in show.stdout.splitlines() if line.strip()}
     return names
@@ -564,7 +578,9 @@ def _git_changed(ws: Path) -> set[str]:
     Raises GitStatusError when git exits non-zero: an empty set there would
     grade a broken workspace as untouched.
     """
-    proc = _run(["git", "status", "--porcelain", "-uall", "-z"], cwd=ws)
+    proc = _run(
+        ["git", "status", "--porcelain", "-uall", "-z"], cwd=ws, env=_ws_git_env(ws)
+    )
     if proc.returncode != 0:
         raise GitStatusError(
             f"git status failed (exit {proc.returncode}): {proc.stderr.strip()[-200:]}"
@@ -595,7 +611,9 @@ FRAMEWORK_STATE_FILES = frozenset(
 
 
 def _git_baseline(ws: Path) -> set[str]:
-    proc = _run(["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=ws)
+    proc = _run(
+        ["git", "ls-tree", "-r", "--name-only", "HEAD"], cwd=ws, env=_ws_git_env(ws)
+    )
     return set(proc.stdout.splitlines())
 
 
