@@ -63,10 +63,9 @@ def get_install_status() -> str:
 PR_STATUS_TTL_SECONDS = 600
 
 # Their sum stays below the hook's `timeout` in hooks.json (10 s), which starts
-# before either call: at 5 + 10 Claude Code killed a hung `gh` run before its
-# own timeout could fire or the cache could record it, so every session start
-# paid the full ten seconds again. tests/unit/test_hook_timeouts.py holds the
-# margin.
+# before either call, so a hung `gh` hits its own timeout and the cache records
+# it before Claude Code kills the hook. tests/unit/test_hook_timeouts.py holds
+# the margin.
 GIT_BRANCH_TIMEOUT_SECONDS = 2
 GH_PR_TIMEOUT_SECONDS = 5
 

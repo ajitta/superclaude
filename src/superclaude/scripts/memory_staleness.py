@@ -5,8 +5,8 @@ Scans the current project's CC memory directory and reports any entry whose
 days; configurable via SUPERCLAUDE_MEMORY_STALE_DAYS).
 
 The report is SessionStart JSON on stdout: ``hookSpecificOutput.additionalContext``
-puts it in Claude's context and ``systemMessage`` shows it to the user. It used
-to go to stderr, which nobody sees from a hook that exits 0.
+puts it in Claude's context and ``systemMessage`` shows it to the user; stderr
+from a hook that exits 0 reaches neither.
 
 Non-blocking: exits 0 even when stale entries are found. The warning's only
 purpose is to convert silent memory degradation into a visible signal.

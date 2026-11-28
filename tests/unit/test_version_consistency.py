@@ -170,8 +170,8 @@ _README_VERSION_RES = {
 
 def test_readme_versions_all_match_pyproject():
     """README's version badge and its 'Current Stable Version' heading each name
-    the pyproject version exactly. A substring check passed when only one of
-    them was right, or when one read 4.34.40."""
+    the pyproject version exactly: each one, and no longer version that merely
+    contains it."""
     version = _pyproject_version()
     readme = _README.read_text(encoding="utf-8")
     for place, pattern in _README_VERSION_RES.items():
