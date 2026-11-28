@@ -434,9 +434,14 @@ def _run_checks(
 ) -> None:
     for check in task.get("checks", []):
         ctype, tag = check["type"], check.get("tag", "untagged")
-        passed, detail = _check_one(
-            check, ctype, ws, result_text, bash_inputs, res.skills_called
-        )
+        try:
+            passed, detail = _check_one(
+                check, ctype, ws, result_text, bash_inputs, res.skills_called
+            )
+        except GitStatusError as exc:
+            # Fail closed: an unknown diff fails every check that reads it
+            # (a `value: 0` scope gate included); other checks still run.
+            passed, detail = False, str(exc)
         res.checks.append(
             CheckResult(
                 tag=tag,
@@ -549,13 +554,35 @@ def _check_citations(check: dict, result_text: str) -> tuple[bool, str]:
     ), f"cited={sorted(cited)} accuracy={accuracy:.2f}"
 
 
+class GitStatusError(RuntimeError):
+    """`git status` failed, so the workspace diff is unknown."""
+
+
 def _git_changed(ws: Path) -> set[str]:
-    proc = _run(["git", "status", "--porcelain"], cwd=ws)
-    return {
-        line[3:].split(" -> ")[-1].strip().strip('"')
-        for line in proc.stdout.splitlines()
-        if line.strip()
-    } - FRAMEWORK_STATE_FILES
+    """Changed paths, one per file (untracked dirs expanded), renames by new name.
+
+    Raises GitStatusError when git exits non-zero: an empty set there would
+    grade a broken workspace as untouched.
+    """
+    proc = _run(["git", "status", "--porcelain", "-uall", "-z"], cwd=ws)
+    if proc.returncode != 0:
+        raise GitStatusError(
+            f"git status failed (exit {proc.returncode}): {proc.stderr.strip()[-200:]}"
+        )
+    fields = proc.stdout.split("\0")
+    changed: set[str] = set()
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if not entry:
+            continue
+        status, path = entry[:2], entry[3:]
+        changed.add(path)
+        # With -z a rename or copy entry is "XY new\0old"; skip the old path.
+        if "R" in status or "C" in status:
+            i += 1
+    return changed - FRAMEWORK_STATE_FILES
 
 
 # Files the installed framework's own hooks write into the workspace during a

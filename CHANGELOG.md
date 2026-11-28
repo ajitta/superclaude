@@ -12,6 +12,10 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 - `superclaude install` and `update` no longer delete files in `commands/sc/` that SuperClaude never shipped. Such a file is yours: install keeps it and lists its path as "not shipped by SuperClaude", and `verify-drift` lists it apart instead of counting it as extra drift that `update` would clear. A command a release shipped and this one does not (`spawn.md`, `workflow.md`, `prompt.md`, `sc.md` and the upstream-era `socratic*.md`) is still removed. This reverses the 4.27.1 behaviour, which removed any `.md` file there the source did not ship, on the premise that only SuperClaude writes `commands/sc/`. `superclaude/` is unchanged: anything there the source does not ship is still removed. `uninstall` still removes `commands/sc/` whole, your files with it.
 
+### Removed
+
+- The root `install.sh`. It failed on a fresh clone (it ran `uv pip install -e` with no virtual environment). Install as the README's Quick Installation describes (`uv tool install`, then `superclaude install`), or follow its Clone install for a working copy.
+
 ### Fixed
 
 - `superclaude install --scope local` (or `project`) in a subdirectory of a git repository writes its exclude block into the repository's `.git/info/exclude`, with patterns under the subdirectory's path (`pkg/.claude/...`). It used to print "Not a git repository (skipping exclude setup)" and succeed, so git saw every installed file as untracked, and `superclaude doctor` called the install healthy; doctor now fails when the block is missing. Outside any repository the message reads "No enclosing git repository".
@@ -32,6 +36,8 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 - `/sc:intent --through` has a rule for spec review findings: it fixes the Critical and Important ones in one fix round and sets the spec `approved-for-plan` when no Critical finding remains, stops when one does, and lists open Important findings among the steps left to you. `/sc:review`'s Spec gate and the workflow gates say the same; before, the gate waited for a user who is not there.
 - `make release` passes the HEAD it releases to `make ci` (`make ci SHA=<commit>`; without `SHA`, `ci` still checks origin/master), and after `ci` it fetches origin/master again and stops when master moved. `ci` used to read origin/master afresh, so a push during the release could get the new commit's Tests run counted for a release of the old one. `make ci` with a `SHA` that is not origin/master and has no green run refuses to dispatch, since a dispatch tests master HEAD.
 - The dev extras pin ruff and mypy to a minor (`ruff>=0.17,<0.18`, `mypy>=2.4,<2.5`), so `uv pip install -e ".[dev]"` and CI install the same formatter, linter and type checker the repository is checked with.
+- `make uninstall-legacy` (`scripts/uninstall_legacy.sh`) removes every legacy item it finds and cleans `enabledPlugins` in `settings.json`; it used to exit right after removing the first item, leaving the rest and the settings entry behind. It now reads `CLAUDE_CONFIG_DIR` (default `~/.claude`), and when an item's backup fails it keeps that item, prints a warning and exits 1 instead of deleting it unbacked.
+- For contributors: `evals/run_eval.py` grades `git_diff_max_files`, `git_diff_includes` and `git_diff_excludes` per file: a new directory counts each file in it (it counted as one entry), and a rename counts by its new name. When `git status` fails in the workspace those checks fail with the git error instead of seeing no changes, so a `value: 0` scope gate no longer passes on a broken workspace.
 
 ## [4.34.4] - 2026-11-08
 

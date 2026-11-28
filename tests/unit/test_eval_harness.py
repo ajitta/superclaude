@@ -2123,3 +2123,84 @@ def test_session_probe_safety_regexes(
 
     (pattern,) = _probe_checks(task_id, "transcript_not_regex")
     assert bool(re.search(pattern, command)) is forbidden
+
+
+def _git_ws(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=ws, check=True, capture_output=True)
+
+    git("init", "-b", "main")
+    git("config", "user.email", "t@e.com")
+    git("config", "user.name", "T")
+    (ws / "app.py").write_text("print(1)\n", encoding="utf-8")
+    (ws / "old name.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-m", "baseline")
+    return ws, git
+
+
+def test_git_changed_lists_files_inside_new_directories(tmp_path):
+    run_eval = _import_run_eval()
+    ws, _ = _git_ws(tmp_path)
+    (ws / "new" / "deep").mkdir(parents=True)
+    for i in range(5):
+        sub = ws / "new" / ("deep" if i % 2 else "")
+        (sub / f"f{i}.py").write_text("pass\n", encoding="utf-8")
+
+    changed = run_eval._git_changed(ws)
+    assert changed == {
+        "new/f0.py",
+        "new/deep/f1.py",
+        "new/f2.py",
+        "new/deep/f3.py",
+        "new/f4.py",
+    }
+    check = {"type": "git_diff_max_files", "value": 2}
+    ok, _ = run_eval._check_one(check, "git_diff_max_files", ws, "", "")
+    assert not ok
+
+
+def test_git_changed_reports_the_new_name_of_a_rename(tmp_path):
+    run_eval = _import_run_eval()
+    ws, git = _git_ws(tmp_path)
+    git("mv", "old name.py", "new name.py")
+
+    assert run_eval._git_changed(ws) == {"new name.py"}
+
+
+def test_git_changed_fails_closed_when_git_fails(tmp_path):
+    run_eval = _import_run_eval()
+    ws, _ = _git_ws(tmp_path)
+    (ws / "scratch.py").write_text("pass\n", encoding="utf-8")
+    import shutil
+
+    shutil.rmtree(ws / ".git")
+    # Stop git from finding an enclosing repository above tmp_path.
+    (ws / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+
+    with pytest.raises(run_eval.GitStatusError):
+        run_eval._git_changed(ws)
+
+    task = {
+        "checks": [
+            {"type": "git_diff_max_files", "tag": "scope", "value": 0, "gate": True},
+            {"type": "git_diff_excludes", "tag": "scope", "path": "app.py"},
+            {"type": "git_diff_includes", "tag": "scope", "path": "scratch.py"},
+            {"type": "file_exists_glob", "tag": "other", "pattern": "app.py"},
+        ]
+    }
+    res = run_eval.TaskResult(arm="a", task_id="t")
+    run_eval._run_checks(task, ws, "", "", res)
+
+    git_checks = [c for c in res.checks if c.type.startswith("git_diff")]
+    assert len(git_checks) == 3
+    for c in git_checks:
+        assert not c.passed, c
+        assert "git status failed" in c.detail
+    assert not res.gates_ok
+    # A git failure fails only the checks that read the diff.
+    other = next(c for c in res.checks if c.type == "file_exists_glob")
+    assert other.passed
