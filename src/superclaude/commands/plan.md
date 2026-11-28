@@ -77,7 +77,7 @@ Plan footer:
   - existing-plan: Check if plan already exist for this feature before make new one
   - scope-match: Plan scope must match user req. No expand to adjacent features
   - phase-vs-pr: Default to "Phase N" framing — single-branch, single-review-cycle exec. Reserve "PR N" for real multi-PR work (--pr-bundle), where each change-set gets its own review cycle, so the name matches how the work will run.
-  - workflow-fanout: fan-out subagents RETURN plan markdown; the main loop performs the Write per outputs routing, so it is the single writer of each output file (full rule: core/rules/RULES_DELEGATION.md)
+  - workflow-fanout: fan-out subagents RETURN plan markdown; the main loop performs the Write per outputs routing (full rule: core/rules/RULES_DELEGATION.md)
   </gotchas>
 
   <bounds>

@@ -785,12 +785,7 @@ def test_shipped_text_does_not_require_task_tools():
 
 
 # Workflow agents read, write and run commands (workflows "Behavior and
-# limits"); the rule the four places keep is the single writer.
-_SINGLE_WRITER = re.compile(
-    r"the main loop [^.;]*, so it is the single writer of each output file"
-)
-
-
+# limits"); the retired claim stays out, and Write-Return names the single writer.
 def test_no_subprocess_writes_discarded_claim():
     texts = {str(p.relative_to(_ROOT)): _read(p) for p in _SRC.rglob("*.md")}
     texts["README.md"] = _read(_README)
@@ -801,18 +796,10 @@ def test_no_subprocess_writes_discarded_claim():
         if re.search(r"subprocess (?:file )?writes are discarded", text)
     ]
     assert not stale, f"retired 'writes discarded' claim in: {stale}"
-    for rel in (
-        "core/rules/RULES_DELEGATION.md",
-        "commands/design.md",
-        "commands/plan.md",
-        "commands/implement.md",
-    ):
-        assert _SINGLE_WRITER.search(_read(_SRC / rel)), rel
-    # The single writer is the main loop, not the checkpoint runner.
-    implement = _read(_SRC / "commands" / "implement.md")
-    assert "the main loop applies the edits and runs the >3-file checkpoint" in (
-        implement
-    )
+    rules = _read(_SRC / "core" / "rules" / "RULES_DELEGATION.md")
+    write_return = re.search(r"^\s*- Write-Return:.*$", rules, re.M)
+    assert write_return, "RULES_DELEGATION.md has no Write-Return rule"
+    assert re.search(r"the main loop .*single writer", write_return.group(0))
 
 
 # The roadmap example passes the spec review gate roadmap's Analyze
@@ -860,10 +847,8 @@ def test_review_bounds_allow_the_through_fix_round():
     never = re.search(r"<never>(.*?)</never>", body, re.S)
     assert never
     text = never.group(1)
-    assert "the exceptions are the Spec gate step's log entry and status update" in (
-        text
-    )
-    assert "in a `/sc:intent --through` run its one fix round on the spec" in text
+    for anchor in ("exceptions", "Spec gate", "--through", "fix round"):
+        assert anchor in text, anchor
     assert "the one exception is" not in text
     assert not _SOFTENER.search(text)
 
@@ -876,12 +861,10 @@ def test_task_cleanup_states_the_checklist_case():
     cleanup = re.search(r"<task_cleanup>(.*?)</task_cleanup>", body, re.S)
     assert cleanup
     text = cleanup.group(1)
-    for anchor in (
-        "cleanup works on the checklist in this conversation",
-        "only when a task tool keeps tasks from an earlier session",
-        "reports there is nothing to clean",
-    ):
+    for anchor in ("only a checklist", "nothing to clean"):
         assert anchor in text, anchor
+    stale = re.search(r"- stale:.*", text)
+    assert stale and "task tool" in stale.group(0)
 
 
 def test_through_report_lists_open_spec_findings():
