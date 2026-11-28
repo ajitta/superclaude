@@ -1467,18 +1467,40 @@ class TestCheckClaudeMdImport:
 # refusal has to name. The installer read every level as the right type and
 # raised AttributeError or TypeError: install after copying its content,
 # uninstall after deleting it (review v4.34.4, C-3).
+_HOOK = {"type": "command", "command": "echo hi"}
 MALFORMED_HOOKS = [
     ([], "hooks"),
     ({"Stop": "x"}, "hooks.Stop"),
     ({"Stop": ["echo hi"]}, "hooks.Stop[0]"),
     ({"Stop": [{"hooks": "x"}]}, "hooks.Stop[0].hooks"),
     ({"Stop": [{"hooks": ["x"]}]}, "hooks.Stop[0].hooks[0]"),
+    (None, "hooks"),
+    ({"Stop": [{"matcher": ["Bash"], "hooks": [_HOOK]}]}, "hooks.Stop[0].matcher"),
+    ({"Stop": [{"_comment": 5, "hooks": [_HOOK]}]}, "hooks.Stop[0]._comment"),
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "command": 123}]}]},
+        "hooks.Stop[0].hooks[0].command",
+    ),
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "_comment": 5}]}]},
+        "hooks.Stop[0].hooks[0]._comment",
+    ),
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "type": ["command"]}]}]},
+        "hooks.Stop[0].hooks[0].type",
+    ),
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "timeout": {"s": 5}}]}]},
+        "hooks.Stop[0].hooks[0].timeout",
+    ),
 ]
 
 
 @pytest.mark.parametrize("command", ["install", "uninstall"])
 @pytest.mark.parametrize(
-    ("hooks", "key"), MALFORMED_HOOKS, ids=[key for _h, key in MALFORMED_HOOKS]
+    ("hooks", "key"),
+    MALFORMED_HOOKS,
+    ids=[json.dumps(h) for h, _key in MALFORMED_HOOKS],
 )
 def test_malformed_hooks_shapes_are_refused_before_any_write(
     tmp_path: Path, monkeypatch, command: str, hooks, key: str
@@ -1517,3 +1539,26 @@ def test_malformed_hooks_shapes_are_refused_before_any_write(
     assert "Traceback" not in output, output
     assert str(settings) in output and f"{key} is " in output, output
     assert snapshot(tmp_path) == before
+
+
+def test_same_command_with_and_without_timeout_merges_without_error(tmp_path: Path):
+    """Valid settings: one entry runs a command twice, once with a timeout. The
+    dedup signature sorted (type, command, None) against (type, command, 5) and
+    raised TypeError (review v4.34.4, C-3)."""
+    from superclaude.cli.install_settings import merge_hooks_to_settings
+
+    base = tmp_path / ".claude"
+    base.mkdir()
+    entry = {"hooks": [dict(_HOOK), {**_HOOK, "timeout": 5}]}
+    (base / "settings.json").write_text(
+        json.dumps({"hooks": {"Stop": [entry]}}), encoding="utf-8"
+    )
+    shipped = {"hooks": {"Stop": [{"hooks": [{**_HOOK, "command": "echo sc"}]}]}}
+
+    success, message = merge_hooks_to_settings(base, shipped, "user")
+
+    assert success, message
+    stop = json.loads((base / "settings.json").read_text(encoding="utf-8"))["hooks"][
+        "Stop"
+    ]
+    assert stop[0] == entry

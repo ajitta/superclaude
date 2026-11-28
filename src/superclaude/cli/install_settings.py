@@ -259,7 +259,8 @@ def _hooks_shape_problem(hooks: object) -> Optional[str]:
     """Which key of a settings ``hooks`` value has the wrong JSON type, or None.
 
     Merge and removal walk ``hooks`` as an object of event arrays, each entry an
-    object whose ``hooks`` is an array of objects. Any other shape raised
+    object whose ``hooks`` is an array of objects, and read some of their keys
+    as strings or scalars (``_ENTRY_FIELDS``, ``_INNER_FIELDS``). Any other shape raised
     AttributeError or TypeError half-way: install after copying its content,
     uninstall after deleting it (review v4.34.4, C-3). Names the first bad key
     as a path (``hooks.Stop[0].hooks``) so the user knows what to fix.
@@ -280,12 +281,45 @@ def _hooks_shape_problem(hooks: object) -> Optional[str]:
             entry_path = f"{path}[{i}]"
             if not isinstance(entry, dict):
                 return wrong(entry_path, entry, "an object")
+            problem = _field_problem(entry, entry_path, _ENTRY_FIELDS, wrong)
+            if problem:
+                return problem
             inner = entry.get("hooks", [])
             if not isinstance(inner, list):
                 return wrong(f"{entry_path}.hooks", inner, "an array")
             for j, hook in enumerate(inner):
+                hook_path = f"{entry_path}.hooks[{j}]"
                 if not isinstance(hook, dict):
-                    return wrong(f"{entry_path}.hooks[{j}]", hook, "an object")
+                    return wrong(hook_path, hook, "an object")
+                problem = _field_problem(hook, hook_path, _INNER_FIELDS, wrong)
+                if problem:
+                    return problem
+    return None
+
+
+# The keys merge and removal read from an entry and an inner hook, when present,
+# with the types they need. `command` and `_comment` go through string tests
+# (`marker in comment`, `.strip()`); `matcher`, `type` and `timeout` go into the
+# hashable signature `_dedup_hook_array` builds, so they must be JSON scalars.
+_SCALAR = (str, int, float, bool, type(None))
+_ENTRY_FIELDS = {"matcher": (str, "a string"), "_comment": (str, "a string")}
+_INNER_FIELDS = {
+    "command": (str, "a string"),
+    "_comment": (str, "a string"),
+    "type": (_SCALAR, "a string, number, boolean or null"),
+    "timeout": (_SCALAR, "a number, string, boolean or null"),
+}
+
+
+def _field_problem(
+    obj: dict,
+    path: str,
+    fields: dict,
+    wrong: Callable[[str, object, str], str],
+) -> Optional[str]:
+    for key, (types, expected) in fields.items():
+        if key in obj and not isinstance(obj[key], types):
+            return wrong(f"{path}.{key}", obj[key], expected)
     return None
 
 
@@ -384,10 +418,15 @@ def _hook_entry_signature(hook_entry: dict) -> tuple:
     surrounding metadata (`_comment`, etc.).
     """
     matcher = hook_entry.get("matcher", "")
+    # Sorted by repr: a timeout of 5 beside a missing one (None) cannot be
+    # compared, and raised TypeError on a valid settings file.
     inner = tuple(
         sorted(
-            (h.get("type", ""), h.get("command", ""), h.get("timeout"))
-            for h in hook_entry.get("hooks", [])
+            (
+                (h.get("type", ""), h.get("command", ""), h.get("timeout"))
+                for h in hook_entry.get("hooks", [])
+            ),
+            key=repr,
         )
     )
     return (matcher, inner)
