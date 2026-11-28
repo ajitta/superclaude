@@ -605,6 +605,13 @@ _FRAMEWORK_OWNED_PATHS = (
 )
 
 
+# Below the `timeout` in hooks.json of both callers — SessionStart (5 s) and
+# Stop (10 s) — each of which runs git status once. At 5 s it equalled the
+# SessionStart timeout, so Claude Code killed the hook before this one fired.
+# tests/unit/test_hook_timeouts.py holds the margin.
+GIT_STATUS_TIMEOUT_SECONDS = 3
+
+
 def _status_lines() -> list[str] | None:
     """Sorted `git status --porcelain` lines, framework-owned paths removed.
 
@@ -620,7 +627,7 @@ def _status_lines() -> list[str] | None:
             cwd=str(project_root()),
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=GIT_STATUS_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -641,12 +648,16 @@ def _status_lines() -> list[str] | None:
     return sorted(lines)
 
 
+def _fingerprint(lines: list[str]) -> str:
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
 def _tree_fingerprint() -> str | None:
     """A hash of the working tree's status, or None when git cannot answer."""
     lines = _status_lines()
     if lines is None:
         return None
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return _fingerprint(lines)
 
 
 def _session_baseline_file(session_id: str | None) -> Path:
@@ -679,9 +690,13 @@ def cmd_session_baseline(args: argparse.Namespace) -> int:
 
 
 def _session_changed_code(session_id: str | None) -> bool:
-    """Did *this* session change code, rather than "is the tree dirty"."""
-    current = _tree_fingerprint()
-    if current is None:
+    """Did *this* session change code, rather than "is the tree dirty".
+
+    One git status, read for both the fingerprint and the no-baseline
+    fallback: the Stop hook's timeout budget counts one call.
+    """
+    lines = _status_lines()
+    if lines is None:
         return False
     try:
         recorded = json.loads(
@@ -690,8 +705,8 @@ def _session_changed_code(session_id: str | None) -> bool:
     except (OSError, json.JSONDecodeError, AttributeError):
         recorded = None
     if not recorded:
-        return bool(_status_lines())
-    return bool(current != recorded)
+        return bool(lines)
+    return bool(_fingerprint(lines) != recorded)
 
 
 def _answer_collected_file(session_id: str | None) -> Path:

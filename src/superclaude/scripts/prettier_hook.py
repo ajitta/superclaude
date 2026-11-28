@@ -16,6 +16,11 @@ from superclaude.utils import force_utf8_stdio, project_root, read_hook_input
 
 PRETTIER_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 
+# Below the hook's `timeout` in hooks.json (30 s): Claude Code's timer starts
+# first, so an equal value let Claude Code kill the hook before this timeout
+# fired. tests/unit/test_hook_timeouts.py holds the margin.
+PRETTIER_TIMEOUT_SECONDS = 25
+
 
 def _find_prettier() -> str | None:
     """Absolute path of prettier: the project-local install first, then PATH.
@@ -50,7 +55,9 @@ def main() -> None:
 
     cmd = [prettier, "--write", str(path)]
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=30)
+        result = subprocess.run(
+            cmd, capture_output=True, timeout=PRETTIER_TIMEOUT_SECONDS
+        )
     except subprocess.TimeoutExpired:
         print("prettier hook: timeout", file=sys.stderr)
         return

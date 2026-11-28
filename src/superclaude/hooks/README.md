@@ -63,6 +63,10 @@ Every command is `superclaude hook <name>` — the console script, dispatched in
 - `superclaude hook test_runner_hook` (matcher `Edit|Write`, async)
 - `superclaude hook loop_guard` (matcher `Edit|Write|Bash`)
 
+### PostToolUseFailure
+
+- `superclaude hook loop_guard` (matcher `Edit|Write|Bash`) — every event here counts as a failure; Claude Code reports a failed call on this event, not on `PostToolUse`
+
 ### Stop
 
 - `superclaude hook insight_writer request-from-hook` — asks for one INSIGHT: line when the tree changed, once per session (`SUPERCLAUDE_INSIGHT_PROMPT=0` to disable)
@@ -234,6 +238,6 @@ Body content.
 **Configuration:**
 - `SUPERCLAUDE_MEMORY_STALE_DAYS` env var — threshold in days (default 90; non-numeric or ≤0 falls back to default).
 
-**Output:** stderr line `⚠️ N memory entries verified > <T> days ago: [filenames]`. Non-blocking; the hook never returns nonzero.
+**Output:** one SessionStart JSON object on stdout — `hookSpecificOutput.additionalContext` (Claude's context) and `systemMessage` (shown to the user) — carrying `⚠️ N memory entries verified > <T> days ago: [filenames] — re-check them before relying on them`. Nothing is printed when no entry is stale. Not stderr: Claude Code shows nobody the stderr of a hook that exits 0. Non-blocking; the hook never returns nonzero.
 
 **Path encoding:** CC stores project-scoped memories under directories named by collapsing the project's absolute path: `:\` and `:/` collapse to `--`, remaining path separators become `-`. Example: `C:\Users\ajitta\Repos\ajitta\superclaude` → `C--Users-ajitta-Repos-ajitta-superclaude`.

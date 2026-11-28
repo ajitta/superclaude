@@ -185,3 +185,42 @@ def test_threshold_from_env(
     else:
         monkeypatch.setenv("SUPERCLAUDE_MEMORY_STALE_DAYS", env_value)
     assert mod.resolve_threshold() == expected
+
+
+def test_memory_staleness_warning_reaches_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """H-6: stderr from a hook that exits 0 reaches neither Claude nor the user.
+
+    The warning goes out as SessionStart JSON on stdout instead:
+    ``hookSpecificOutput.additionalContext`` for Claude, ``systemMessage`` for
+    the user.
+    """
+    import json
+
+    mod = _load_module()
+    _write_memory(tmp_path, "stale", (date.today() - timedelta(days=120)).isoformat())
+    monkeypatch.setattr(mod, "project_memory_dir", lambda: tmp_path)
+    monkeypatch.delenv("SUPERCLAUDE_MEMORY_STALE_DAYS", raising=False)
+
+    assert mod.main() == 0
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    specific = out["hookSpecificOutput"]
+    assert specific["hookEventName"] == "SessionStart"
+    assert "stale.md" in specific["additionalContext"]
+    assert "90 days" in specific["additionalContext"]
+    assert "stale.md" in out["systemMessage"]
+    assert captured.err == ""
+
+
+def test_memory_staleness_is_silent_without_stale_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    mod = _load_module()
+    _write_memory(tmp_path, "fresh", date.today().isoformat())
+    monkeypatch.setattr(mod, "project_memory_dir", lambda: tmp_path)
+
+    assert mod.main() == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""

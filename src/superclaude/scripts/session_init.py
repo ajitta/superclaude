@@ -62,6 +62,14 @@ def get_install_status() -> str:
 
 PR_STATUS_TTL_SECONDS = 600
 
+# Their sum stays below the hook's `timeout` in hooks.json (10 s), which starts
+# before either call: at 5 + 10 Claude Code killed a hung `gh` run before its
+# own timeout could fire or the cache could record it, so every session start
+# paid the full ten seconds again. tests/unit/test_hook_timeouts.py holds the
+# margin.
+GIT_BRANCH_TIMEOUT_SECONDS = 2
+GH_PR_TIMEOUT_SECONDS = 5
+
 
 def _pr_cache_path():
     """Cache file for the rendered PR status line, one entry per branch.
@@ -137,7 +145,7 @@ def get_pr_status() -> str:
             ["git", "branch", "--show-current"],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=GIT_BRANCH_TIMEOUT_SECONDS,
         )
         if branch_result.returncode != 0:
             return ""
@@ -151,12 +159,18 @@ def get_pr_status() -> str:
             return cached
 
         # Check PR status via gh CLI
-        pr_result = subprocess.run(
-            ["gh", "pr", "view", "--json", "state,reviewDecision,isDraft,url"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
+        try:
+            pr_result = subprocess.run(
+                ["gh", "pr", "view", "--json", "state,reviewDecision,isDraft,url"],
+                capture_output=True,
+                text=True,
+                timeout=GH_PR_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            # Cached like "no PR": a gh that hangs (offline, auth prompt) would
+            # otherwise cost the whole budget on every start within the TTL.
+            _write_pr_cache(current_branch, "")
+            return ""
 
         if pr_result.returncode != 0:
             _write_pr_cache(current_branch, "")

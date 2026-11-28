@@ -2,8 +2,13 @@
 """Circuit-breaker hook: stop runaway loops of identical errors.
 
 Contract:
+- PostToolUseFailure(Edit|Write|Bash): always record an error signature.
+  Claude Code fires this event, not PostToolUse, after a tool call fails;
+  its payload carries a top-level ``error`` string and no ``tool_response``.
 - PostToolUse(Edit|Write|Bash): record an error signature when tool_response
-  indicates failure. Successful calls clear counters for the same signature.
+  indicates failure (kept as a fallback heuristic — which event a non-zero
+  Bash exit arrives on is not pinned down). Otherwise the call succeeded and
+  clears the error entries for the same signature.
 - PreToolUse(Edit|Write|Bash): if a matching signature has accumulated
   >=5 error entries within a 15-minute window, block and prompt for a
   change of approach.
@@ -12,8 +17,8 @@ State lives at <claude_base>/.superclaude_hooks/loop_guard_<project_key>.json �
 ephemeral, regenerable, and removed by ``superclaude uninstall`` with the rest of
 the scope. Fail-open on any error. Opt out with SUPERCLAUDE_LOOP_GUARD=0.
 
-Output: only a block prints anything. An allowed call, a PostToolUse
-record, the opt-out and every failure path print nothing — the legacy
+Output: only a block prints anything. An allowed call, a PostToolUse or
+PostToolUseFailure record, the opt-out and every failure path print nothing — the legacy
 `{"decision": "approve"}` maps to permissionDecision "allow" (official
 hooks reference) and would skip Claude Code's permission prompt for every
 Edit, Write and Bash call this hook sees.
@@ -119,7 +124,8 @@ def _prune(entries: list, now: float) -> list:
     return out
 
 
-def _handle_post(data: dict) -> None:
+def _handle_post(data: dict, failed: bool = False) -> None:
+    """Record one finished call; ``failed`` comes from PostToolUseFailure."""
     tool_name = data.get("tool_name", "")
     tool_input = data.get("tool_input", {}) or {}
     tool_response = data.get("tool_response", {})
@@ -128,7 +134,7 @@ def _handle_post(data: dict) -> None:
     state = _load_state(path)
     now = time.time()
     entries = _prune(state.get("entries", []), now)
-    if _is_error(tool_response):
+    if failed or _is_error(tool_response):
         entries.append({"signature": sig, "ts": now, "kind": "error"})
     else:
         # Successful call on this signature clears its error entries
@@ -171,6 +177,8 @@ def main() -> None:
             _handle_pre(data)
         elif event == "PostToolUse":
             _handle_post(data)
+        elif event == "PostToolUseFailure":
+            _handle_post(data, failed=True)
     except Exception:
         # Catch-all fail-open — never break the user's flow
         return

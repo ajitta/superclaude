@@ -296,3 +296,70 @@ class TestNoRealHomeFootprint:
             "the suite wrote into the real ~/.claude: "
             f"{sorted(p.name for p in after - before)}"
         )
+
+
+class TestPostToolUseFailure:
+    """H-2: Claude Code reports a failed call on PostToolUseFailure, not PostToolUse.
+
+    The hooks reference: PostToolUse runs "After a tool call succeeds" and
+    PostToolUseFailure "After a tool call fails"; the failure payload carries
+    ``tool_name``, ``tool_input`` and a top-level ``error`` string, with no
+    ``tool_response``. Registered on PostToolUse alone, the guard never saw a
+    failure, so the breaker could never trip.
+    """
+
+    @staticmethod
+    def failure_event(command: str) -> dict:
+        # Shape copied from the hooks reference's PostToolUseFailure input.
+        return {
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_input": {"command": command, "description": "Run test suite"},
+            "tool_use_id": "toolu_01ABC123",
+            "error": "Exit code 1\nError: Cannot find module 'express'",
+            "is_interrupt": False,
+            "duration_ms": 4187,
+        }
+
+    def test_loop_guard_registered_on_post_tool_use_failure(self):
+        hooks = json.loads(
+            (GUARD_SCRIPT.parent.parent / "hooks" / "hooks.json").read_text(
+                encoding="utf-8"
+            )
+        )["hooks"]
+        groups = hooks.get("PostToolUseFailure", [])
+        matchers = [
+            g.get("matcher")
+            for g in groups
+            for h in g.get("hooks", [])
+            if h.get("command") == "superclaude hook loop_guard"
+        ]
+        # The same tools PreToolUse guards, or a failure on one of them goes
+        # uncounted while its retry is still checked.
+        assert matchers == ["Edit|Write|Bash"], matchers
+
+    def test_post_tool_use_failure_event_counts_as_error(self, project_dir):
+        result = run_guard(self.failure_event("npm test"), project_dir)
+        assert result == {}  # recording never prints
+        entries = json.loads(state_file(project_dir).read_text(encoding="utf-8"))[
+            "entries"
+        ]
+        assert [(e["signature"], e["kind"]) for e in entries] == [
+            ("Bash::npm test", "error")
+        ]
+
+    def test_failure_events_trip_the_breaker(self, project_dir):
+        for _ in range(BLOCK_THRESHOLD):
+            run_guard(self.failure_event("npm test"), project_dir)
+        result = run_guard(pre_event("Bash", "npm test"), project_dir)
+        assert result["decision"] == "block"
+
+    def test_failure_without_an_error_field_still_counts(self, project_dir):
+        """The event itself is the failure signal; the error text is display."""
+        event = self.failure_event("npm test")
+        del event["error"]
+        run_guard(event, project_dir)
+        entries = json.loads(state_file(project_dir).read_text(encoding="utf-8"))[
+            "entries"
+        ]
+        assert [e["kind"] for e in entries] == ["error"]
