@@ -354,26 +354,26 @@ def uninstall_all(
             failed += 1
         if entries is not None:
             to_remove = [p for p in entries if p.name in ours and p.is_file()]
-            kept = [p for p in entries if p not in to_remove]
+            users_files = [p for p in entries if p not in to_remove]
             prefix = "[DRY-RUN] Would keep" if dry_run else "ℹ️  Kept"
             kept_lines = [
-                f"{prefix} {len(kept)} file(s) in {commands_sc_dir} not shipped by "
+                f"{prefix} {len(users_files)} file(s) in {commands_sc_dir} not shipped by "
                 "SuperClaude (yours to keep or delete):",
-                *(f"   {p}" for p in kept),
+                *(f"   {p}" for p in users_files),
             ]
             if dry_run:
                 messages.append(
                     f"[DRY-RUN] Would remove: {len(to_remove)} SC command file(s) "
                     f"from {commands_sc_dir}/"
                 )
-                if kept:
+                if users_files:
                     messages.extend(kept_lines)
                 removed += 1
             else:
                 try:
                     for p in to_remove:
                         p.unlink()
-                    if kept:
+                    if users_files:
                         messages.append(
                             f"✅ Removed: {len(to_remove)} SC command file(s) "
                             f"from {commands_sc_dir}/"
