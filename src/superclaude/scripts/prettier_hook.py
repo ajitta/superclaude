@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PostToolUse hook for running prettier on JS/TS files.
 
-Runs prettier on edited files with supported extensions.
-Cross-platform compatible (Windows/macOS/Linux).
+Runs prettier on edited files with supported extensions under the project
+root. Cross-platform compatible (Windows/macOS/Linux).
 """
 
 import json
@@ -12,9 +12,28 @@ import subprocess
 import sys
 from pathlib import Path
 
-from superclaude.utils import project_root, read_hook_input
+from superclaude.utils import (
+    force_utf8_stdio,
+    path_in_project,
+    project_root,
+    read_hook_input,
+    run_argv_tree,
+)
 
 PRETTIER_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
+
+# Below the hook's `timeout` in hooks.json (30 s): Claude Code's timer starts
+# first, so an equal value lets Claude Code kill the hook before this timeout
+# fires. tests/unit/test_hook_timeouts.py holds the margin.
+PRETTIER_TIMEOUT_SECONDS = 25
+
+_ON_WINDOWS = sys.platform == "win32"
+
+# Characters cmd.exe acts on when it re-parses a batch file's command line.
+# CreateProcess runs a .cmd/.bat target through cmd.exe, and Python's argv
+# quoting does not escape these, so a file named `a&calc&.ts` would run calc
+# (`!` expands variables under delayed expansion).
+_CMD_METACHARS = frozenset('&|^%"<>!')
 
 
 def _find_prettier() -> str | None:
@@ -31,26 +50,46 @@ def _find_prettier() -> str | None:
     return shutil.which("prettier", path=search)
 
 
+def _unsafe_for_cmd(path: str) -> bool:
+    """Whether ``path`` holds a character cmd.exe would act on."""
+    return any(ch in _CMD_METACHARS for ch in path)
+
+
 def main() -> None:
     data = read_hook_input()
     if data is None:
         return
 
-    file_path = data.get("tool_input", {}).get("file_path", "")
-    if not file_path:
+    tool_input = data.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return
+    file_path = tool_input.get("file_path", "")
+    if not isinstance(file_path, str) or not file_path:
         return
 
     path = Path(file_path)
     if path.suffix.lower() not in PRETTIER_EXTENSIONS:
         return
+    # The prettier found is the project's own; a file outside the project is
+    # not this project's to format.
+    if not path_in_project(file_path):
+        return
+    if not path.is_absolute():
+        path = project_root() / path
 
     prettier = _find_prettier()
     if prettier is None:
         return  # prettier not installed — silent skip
 
     cmd = [prettier, "--write", str(path)]
+    if (
+        _ON_WINDOWS
+        and Path(prettier).suffix.lower() in {".cmd", ".bat"}
+        and any(_unsafe_for_cmd(arg) for arg in cmd)
+    ):
+        return  # cmd.exe would re-parse the path as commands — skip
     try:
-        result = subprocess.run(cmd, capture_output=True, timeout=30)
+        result = run_argv_tree(cmd, timeout=PRETTIER_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         print("prettier hook: timeout", file=sys.stderr)
         return
@@ -64,5 +103,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

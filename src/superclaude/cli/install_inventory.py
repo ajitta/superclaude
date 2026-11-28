@@ -27,6 +27,7 @@ from .install_paths import (
     legacy_skill_files,
     md_names,
     remove_legacy_skill,
+    shipped_command_files,
     shipped_md_names,
     shipped_names,
 )
@@ -338,31 +339,65 @@ def uninstall_all(
         messages.append(f"⏭️  Not found: {superclaude_dir}/")
         skipped += 1
 
-    # 2. Remove .claude/commands/sc/ directory (slash commands)
+    # 2. Remove from .claude/commands/sc/ the command files a release shipped
+    #    (this one's and RETIRED_COMMAND_FILES). Anything else there is the
+    #    user's, as install and verify-drift treat it: it stays and is named,
+    #    and the directory goes only once empty.
     commands_sc_dir = base_path / "commands" / "sc"
-    if commands_sc_dir.exists():
-        if dry_run:
-            item_count = sum(1 for _ in commands_sc_dir.glob("*.md"))
-            messages.append(
-                f"[DRY-RUN] Would remove: {commands_sc_dir}/ ({item_count} files)"
-            )
-            removed += 1
-        else:
-            try:
-                shutil.rmtree(commands_sc_dir)
-                # Remove empty parent commands/ directory
-                commands_parent = commands_sc_dir.parent
-                if commands_parent.exists() and not any(commands_parent.iterdir()):
-                    commands_parent.rmdir()
-                    messages.append(
-                        f"✅ Removed: {commands_sc_dir}/ (and empty {commands_parent.name}/)"
-                    )
-                else:
-                    messages.append(f"✅ Removed: {commands_sc_dir}/")
+    if commands_sc_dir.is_dir():
+        try:
+            entries = sorted(commands_sc_dir.iterdir())
+        except OSError as e:
+            entries = None
+            messages.append(f"❌ Failed to read {commands_sc_dir}/: {e}")
+            failed += 1
+        if entries is not None:
+            to_remove = shipped_command_files(commands_sc_dir)
+            users_files = [p for p in entries if p not in to_remove]
+            prefix = "[DRY-RUN] Would keep" if dry_run else "ℹ️  Kept"
+            kept_lines = [
+                f"{prefix} {len(users_files)} file(s) or folder(s) in "
+                f"{commands_sc_dir} not shipped by SuperClaude (yours to keep "
+                "or delete):",
+                *(f"   {p}/" if p.is_dir() else f"   {p}" for p in users_files),
+            ]
+            if not to_remove and users_files:
+                # Nothing of ours left: a repeat uninstall has nothing to do here.
+                messages.append(f"⏭️  No SC command files in {commands_sc_dir}/")
+                messages.extend(kept_lines)
+                skipped += 1
+            elif dry_run:
+                messages.append(
+                    f"[DRY-RUN] Would remove: {len(to_remove)} SC command file(s) "
+                    f"from {commands_sc_dir}/"
+                )
+                messages.extend(kept_lines if users_files else [])
                 removed += 1
-            except Exception as e:
-                messages.append(f"❌ Failed to remove {commands_sc_dir}/: {e}")
-                failed += 1
+            else:
+                try:
+                    for p in to_remove:
+                        p.unlink()
+                    if users_files:
+                        messages.append(
+                            f"✅ Removed: {len(to_remove)} SC command file(s) "
+                            f"from {commands_sc_dir}/"
+                        )
+                        messages.extend(kept_lines)
+                    else:
+                        commands_sc_dir.rmdir()
+                        commands_parent = commands_sc_dir.parent
+                        if not any(commands_parent.iterdir()):
+                            commands_parent.rmdir()
+                            messages.append(
+                                f"✅ Removed: {commands_sc_dir}/ "
+                                f"(and empty {commands_parent.name}/)"
+                            )
+                        else:
+                            messages.append(f"✅ Removed: {commands_sc_dir}/")
+                    removed += 1
+                except OSError as e:
+                    messages.append(f"❌ Failed to remove {commands_sc_dir}/: {e}")
+                    failed += 1
     else:
         messages.append(f"⏭️  Not found: {commands_sc_dir}/")
         skipped += 1

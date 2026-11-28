@@ -764,3 +764,114 @@ def test_readme_chains_end_at_a_workflow_gate():
         row = re.search(rf"^\| \*\*{goal}\*\* \| (.*) \|$", text, re.M)
         assert row and "/sc:plan" in row.group(1), goal
         assert row.group(1).rstrip().endswith("`/sc:reflect`"), goal
+
+
+# ------------------------------------------------- task tools, single writer --
+# TaskCreate/TaskUpdate/TaskList and TodoWrite are on by default only on
+# some models (tools-reference "Task tool availability"), so shipped text that
+# names one also names the `- [ ]` checklist that works without them.
+_TASK_TOOL = re.compile(r"\b(?:TaskCreate|TaskUpdate|TaskList|TaskGet|TodoWrite)\b")
+
+
+def test_shipped_text_does_not_require_task_tools():
+    bare = []
+    for path in sorted([*_SRC.rglob("*.md"), *_SRC.rglob("*.py")]):
+        for n, line in enumerate(_read(path).splitlines(), 1):
+            for sentence in re.split(r"(?<=\.)\s+(?=[A-Z`])", line):
+                if _TASK_TOOL.search(sentence) and "checklist" not in sentence:
+                    bare.append(f"{path.relative_to(_SRC)}:{n}")
+    assert not bare, f"task tool named without the checklist fallback: {bare}"
+    assert "`- [ ]` checklist" in RETIRED_FLAGS["task-manage"]
+
+
+# Workflow agents read, write and run commands (workflows "Behavior and
+# limits"); the retired claim stays out, and Write-Return names the single writer.
+def test_no_subprocess_writes_discarded_claim():
+    texts = {str(p.relative_to(_ROOT)): _read(p) for p in _SRC.rglob("*.md")}
+    texts["README.md"] = _read(_README)
+    stale = [name for name, text in texts.items() if "writes discarded" in text]
+    stale += [
+        name
+        for name, text in texts.items()
+        if re.search(r"subprocess (?:file )?writes are discarded", text)
+    ]
+    assert not stale, f"retired 'writes discarded' claim in: {stale}"
+    rules = _read(_SRC / "core" / "rules" / "RULES_DELEGATION.md")
+    write_return = re.search(r"^\s*- Write-Return:.*$", rules, re.M)
+    assert write_return, "RULES_DELEGATION.md has no Write-Return rule"
+    assert re.search(r"the main loop .*single writer", write_return.group(0))
+
+
+# The roadmap example passes the spec review gate roadmap's Analyze
+# step applies to a draft discovery spec.
+def test_roadmap_example_passes_spec_review_gate():
+    body = _read(_SRC / "commands" / "roadmap.md")
+    ex = re.search(r'<example name="workflow-no-prd".*?</example>', body, re.S)
+    assert ex, "roadmap.md lost the workflow-no-prd example"
+    correct = re.search(r"- Correct:.*", ex.group(0))
+    assert correct, "workflow-no-prd has no Correct line"
+    line = correct.group(0)
+    assert "save to file" not in line
+    assert "/sc:review --scope spec" in line
+    assert line.index("/sc:review --scope spec") < line.index("/sc:roadmap")
+    assert line.index("/sc:brainstorm") < line.index("/sc:review --scope spec")
+
+
+# The --through rule for spec review findings lives in review.md's Spec gate;
+# intent.md's Run step points there (the Run step calls /sc:review, so the
+# gate's text is in context when the spec review runs).
+def test_through_spec_findings_rule_lives_in_the_spec_gate():
+    review = _read(_SRC / "commands" / "review.md")
+    gate = re.search(r"^\s*\d+\. Spec gate:.*$", review, re.M)
+    assert gate, "review.md has no Spec gate step"
+    clause = gate.group(0).partition("--through")[2]
+    assert clause, "the Spec gate has no --through clause"
+    for anchor in (
+        "the Critical and Important ones",
+        "in one fix round",
+        "`status: approved-for-plan` when no Critical finding remains",
+        "stops the run",
+        "left to the user",
+    ):
+        assert anchor in clause, anchor
+    assert not _SOFTENER.search(gate.group(0))
+    intent = _read(_SRC / "commands" / "intent.md")
+    run = re.search(r"^\s*\d+\. Run \([^)]*\):.*$", intent, re.M)
+    assert run, "intent.md has no Run step"
+    assert (
+        "spec review findings → the /sc:review Spec gate step's --through rule"
+        in run.group(0)
+    )
+
+
+def test_review_bounds_allow_the_through_fix_round():
+    """review's <never> names the Spec gate's edits and, in a --through run,
+    its one fix round on the spec, so the bound does not refuse that round."""
+    body = _read(_SRC / "commands" / "review.md")
+    never = re.search(r"<never>(.*?)</never>", body, re.S)
+    assert never
+    text = never.group(1)
+    for anchor in ("exceptions", "Spec gate", "--through", "fix round"):
+        assert anchor in text, anchor
+    assert "the one exception is" not in text
+    assert not _SOFTENER.search(text)
+
+
+def test_task_cleanup_states_the_checklist_case():
+    """With only a checklist nothing persists across sessions: cleanup works
+    on this conversation's checklist, stale needs a task tool, and no list
+    means nothing to clean."""
+    body = _read(_SRC / "commands" / "task.md")
+    cleanup = re.search(r"<task_cleanup>(.*?)</task_cleanup>", body, re.S)
+    assert cleanup
+    text = cleanup.group(1)
+    for anchor in ("only a checklist", "nothing to clean"):
+        assert anchor in text, anchor
+    stale = re.search(r"- stale:.*", text)
+    assert stale and "task tool" in stale.group(0)
+
+
+def test_through_report_lists_open_spec_findings():
+    intent = _read(_SRC / "commands" / "intent.md")
+    report = re.search(r"^\s*\d+\. Report \([^)]*\):.*$", intent, re.M)
+    assert report and "Important spec review findings left open" in report.group(0)

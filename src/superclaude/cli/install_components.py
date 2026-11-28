@@ -31,6 +31,7 @@ from .install_paths import (
     console_script_problems,
     find_legacy_skills,
     find_unshipped,
+    find_unshipped_commands,
     get_base_path,
     kept_skill_files_notice,
     probe_console_script,
@@ -42,6 +43,7 @@ from .install_settings import (
     CLAUDE_SC_IMPORT,
     _load_settings,
     _split_entry,
+    _unwritable_settings,
     check_claude_md_import,
     input_problems,
     merge_hooks_to_settings,
@@ -72,6 +74,22 @@ def preflight_inputs(base_path: Path, scope: str, settings: bool = True) -> str 
             "read or write them safely.",
             *(f"   - {problem}" for problem in problems),
         ]
+    )
+
+
+def settings_refusal(base_path: Path, scope: str) -> str | None:
+    """Refusal text when the scope's settings file cannot be read or edited, or None.
+
+    ``update`` and ``uninstall`` call this before they read the settings files
+    to tell project from local scope, so a malformed file gets the same
+    refusal ``preflight_inputs`` gives it.
+    """
+    problem = _unwritable_settings(base_path / settings_filename(scope))
+    if problem is None:
+        return None
+    return (
+        "❌ Nothing was changed: superclaude edits this file and cannot read "
+        f"or write it safely.\n   - {problem}"
     )
 
 
@@ -705,6 +723,13 @@ def install_all(
         except OSError as e:
             total_failed += 1
             messages.append(f"❌ Unshipped file cleanup: {e}")
+    users_commands = find_unshipped_commands(base_path)
+    if users_commands:
+        messages.append(
+            f"ℹ️  Kept {len(users_commands)} file(s) in commands/sc not shipped by "
+            "SuperClaude (yours to keep or delete):"
+        )
+        messages.extend(f"   {p}" for p in users_commands)
 
     # Install each component
     for component, (_, _, description) in COMPONENTS.items():

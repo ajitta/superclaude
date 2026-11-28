@@ -325,10 +325,33 @@ def uninstall(
         superclaude uninstall --remove-mcp     # Also remove superclaude-registered MCP servers
     """
     keep_mcp = not remove_mcp
+    from superclaude.utils import detect_scope
+
+    from .install_components import settings_refusal
     from .install_inventory import uninstall_all
-    from .install_paths import get_base_path
+    from .install_paths import found_installs_lines, get_base_path, has_install
 
     base_path = get_base_path(scope)
+
+    # Project and local share ./.claude, so the install there may be the other
+    # scope's. Uninstalling it under the wrong scope would delete its content
+    # and leave its settings.json hooks and CLAUDE.md import behind, so refuse
+    # as `update` does; a dry run refuses too, since the real run would.
+    found = scope
+    if scope != "user" and has_install(base_path):
+        refusal = None if keep_settings else settings_refusal(base_path, scope)
+        if refusal:
+            click.echo(refusal)
+            sys.exit(1)
+        found = detect_scope(base_path.parent)
+    if found != scope:
+        click.echo(
+            f"❌ The install at {base_path} is a {found} install, not {scope}; "
+            "uninstall removes an install only at its own scope."
+        )
+        for line in found_installs_lines("uninstall"):
+            click.echo(line)
+        sys.exit(1)
 
     if dry_run:
         click.echo(f"🔍 Dry-run mode: Showing what would be removed (scope: {scope})\n")
@@ -429,7 +452,7 @@ def update(scope: str):
     """
     from superclaude.utils import detect_scope
 
-    from .install_components import install_all
+    from .install_components import install_all, settings_refusal
     from .install_paths import (
         found_installs_lines,
         get_base_path,
@@ -447,6 +470,10 @@ def update(scope: str):
     # install created a local one on top of it.
     found = scope
     if scope != "user" and has_install(base_path):
+        refusal = settings_refusal(base_path, scope)
+        if refusal:
+            click.echo(refusal)
+            sys.exit(1)
         found = detect_scope(base_path.parent)
     if found != scope:
         click.echo(
@@ -572,7 +599,8 @@ def verify_drift_cmd(scope: str | None, verbose: bool):
     Coverage: component .md files (incl. core/rules/), every file of the
     shipped templates and skills, and CLAUDE_SC.md. In agents/,
     output-styles/ and skills/ your own files are not checked; only names
-    superclaude shipped are.
+    superclaude shipped are. A file in commands/sc that superclaude never
+    shipped is listed as yours, not drift; update keeps it.
     Not checked: the merged hooks.json.
 
     Examples:
@@ -631,6 +659,11 @@ def verify_drift_cmd(scope: str | None, verbose: bool):
     sc = result["claude_sc_md"]
     sc_icon = "✅" if sc == OK else "⚠️"
     click.echo(f"   {sc_icon} CLAUDE_SC.md: {sc}")
+
+    if result["not_shipped"]:
+        click.echo("\nℹ️  Yours, not shipped by SuperClaude (not drift):")
+        for path in result["not_shipped"]:
+            click.echo(f"   {path}")
 
     # Summary
     click.echo()

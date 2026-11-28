@@ -156,7 +156,7 @@ superclaude uninstall --remove-mcp     # also unregister framework-installed MCP
 uv tool uninstall superclaude          # finally, remove the CLI itself
 ```
 
-The uninstall is marker-based: it removes only the hooks and the `@superclaude/CLAUDE_SC.md` import that the installer wrote. User-added hooks, MCP servers, and CLAUDE.md content are preserved unless you explicitly opt out. A file or directory left holding only what the installer made goes too: an empty agent-memory store, a `CLAUDE.md` with only its `# Claude Code Configuration` heading, a settings file that held only superclaude hooks. What you or your agents wrote stays: agent memory with content (at local scope uninstall warns that git stops ignoring it), and the per-project `.claude/insights.jsonl` and `.claude/insights.pending.jsonl`.
+The uninstall is marker-based: it removes only the hooks and the `@superclaude/CLAUDE_SC.md` import that the installer wrote. User-added hooks, MCP servers, and CLAUDE.md content are preserved unless you explicitly opt out. A file or directory left holding only what the installer made goes too: an empty agent-memory store, a `CLAUDE.md` with only its `# Claude Code Configuration` heading, a settings file that held only superclaude hooks. What you or your agents wrote stays: files in `commands/sc/` that SuperClaude never shipped (uninstall lists them), agent memory with content (at local scope uninstall warns that git stops ignoring it), and the per-project `.claude/insights.jsonl` and `.claude/insights.pending.jsonl`.
 
 #### **CLI scope summary**
 
@@ -332,7 +332,7 @@ The framework's value comes from chaining commands. Each chain has gates: the co
 
 #### One prompt from intent to done
 
-`/sc:intent --through` records the five items in your words, then runs the rest of the Large chain on a `feature/<slug>` branch: brainstorm, spec review with `--audit-delegated`, design, plan, implement, branch review, test and reflect, committing each step. It asks nothing. Every choice takes the ★ option and is recorded as `delegated`, an independent auditor checks those choices, and review and reflect check the result against your recorded words. It never merges, pushes, deploys or deletes. It stops early on a choice that cannot be undone or reaches other people, or a Critical finding or red Proof left after one fix round, and does not start when the feature already has an intent record or a `feature/<slug>` branch. The last message lists the evidence (branch log, doc statuses, the plan's `Result:` line, the test run, the Critical count, the gap against Done when) and leaves marking the plan complete, any review round its fix still needs, merge and push to you.
+`/sc:intent --through` records the five items in your words, then runs the rest of the Large chain on a `feature/<slug>` branch: brainstorm, spec review with `--audit-delegated`, design, plan, implement, branch review, test and reflect, committing each step. It asks nothing. Every choice takes the ★ option and is recorded as `delegated`, an independent auditor checks those choices, and review and reflect check the result against your recorded words. It never merges, pushes, deploys or deletes. It stops early on a choice that cannot be undone or reaches other people, or a Critical finding or red Proof left after one fix round, and does not start when the feature already has an intent record or a `feature/<slug>` branch. The last message lists the evidence (branch log, doc statuses, the plan's `Result:` line, the test run, the Critical count, the gap against Done when) and leaves marking the plan complete, any review round its fix still needs, Important spec review findings it left open, merge and push to you.
 
 ```text
 /sc:intent --through
@@ -385,7 +385,7 @@ This fork is a personal, opinionated reshape of the framework: different MCP set
 
 ### 🛡️ **Hook-Enforced Safety**
 Rules that must hold are enforced by hooks, not prose:
-- **destructive_guard** → blocks force-push to `main`/`master`, asks on `reset --hard` / `clean -f` / `branch -D`
+- **destructive_guard** → blocks `rm -rf` on `/` or `~` and force-push to `main`/`master`, asks on a force-push that names no branch and on `reset --hard` / `clean -f` / `branch -D`
 - **file_size_guard** → blocks unbounded `Read` on files ≥30KB
 - **loop_guard** → circuit breaker on repeated failing edits
 

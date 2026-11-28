@@ -49,6 +49,41 @@ class TestMcpFallback:
         assert msg is not None
         assert msg.endswith("fall back to: Native")
 
+    @pytest.mark.parametrize("ledger", ["[]", '"text"', "3", "null"])
+    def test_mcp_fallback_non_dict_ledger_is_empty(
+        self, temp_fallback_dir: Path, ledger: str
+    ):
+        """JSON of the wrong shape reads as an empty ledger, not a crash."""
+        from superclaude.hooks.mcp_fallback import (
+            _load_fallback_data,
+            check_mcp_and_notify,
+        )
+
+        (temp_fallback_dir / "mcp_fallbacks.json").write_text(ledger, encoding="utf-8")
+
+        assert _load_fallback_data() == {}
+        assert check_mcp_and_notify("tavily", "s") is not None
+
+    @pytest.mark.parametrize("entry", ["[]", '"text"', "3"])
+    def test_non_dict_session_entry_is_replaced(
+        self, temp_fallback_dir: Path, entry: str
+    ):
+        from superclaude.hooks.mcp_fallback import check_mcp_and_notify
+
+        path = temp_fallback_dir / "mcp_fallbacks.json"
+        path.write_text(f'{{"s": {entry}, "other": {{}}}}', encoding="utf-8")
+
+        assert check_mcp_and_notify("tavily", "s") is not None
+        assert check_mcp_and_notify("tavily", "s") is None  # dedup restored
+        assert json.loads(path.read_text(encoding="utf-8"))["other"] == {}
+
+    def test_undecodable_ledger_is_empty(self, temp_fallback_dir: Path):
+        from superclaude.hooks.mcp_fallback import _load_fallback_data
+
+        (temp_fallback_dir / "mcp_fallbacks.json").write_bytes(b"\xff\xfe{")
+
+        assert _load_fallback_data() == {}
+
     def test_check_mcp_and_notify_returns_message(self, temp_fallback_dir: Path):
         """Test combined check and notify function."""
         from superclaude.hooks.mcp_fallback import check_mcp_and_notify
@@ -184,6 +219,16 @@ class TestFallbackLedgerPruning:
         prune_fallback_ledger(session_id="live")
 
         assert set(json.loads(path.read_text(encoding="utf-8"))["live"]) == {"tavily"}
+
+    def test_undecodable_ledger_is_left_alone(self, tmp_path, monkeypatch):
+        """A ledger that is not UTF-8 is skipped, not a traceback in context_reset."""
+        from superclaude.utils import prune_fallback_ledger
+
+        path = self._ledger(tmp_path, monkeypatch, {})
+        path.write_bytes(b'{"live": "\xff\xfe"}')
+
+        assert prune_fallback_ledger(session_id="live") is False
+        assert path.read_bytes() == b'{"live": "\xff\xfe"}'
 
     def test_emptied_session_is_removed(self, tmp_path, monkeypatch):
         from superclaude.utils import prune_fallback_ledger

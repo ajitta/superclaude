@@ -18,6 +18,7 @@ from superclaude.utils import (
     atomic_write_json,
     claude_base,
     detect_scope,
+    force_utf8_stdio,
     hook_state_dir,
     project_key,
 )
@@ -60,6 +61,13 @@ def get_install_status() -> str:
 
 
 PR_STATUS_TTL_SECONDS = 600
+
+# Their sum stays below the hook's `timeout` in hooks.json (10 s), which starts
+# before either call, so a hung `gh` hits its own timeout and the cache records
+# it before Claude Code kills the hook. tests/unit/test_hook_timeouts.py holds
+# the margin.
+GIT_BRANCH_TIMEOUT_SECONDS = 2
+GH_PR_TIMEOUT_SECONDS = 5
 
 
 def _pr_cache_path():
@@ -136,7 +144,7 @@ def get_pr_status() -> str:
             ["git", "branch", "--show-current"],
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=GIT_BRANCH_TIMEOUT_SECONDS,
         )
         if branch_result.returncode != 0:
             return ""
@@ -150,12 +158,18 @@ def get_pr_status() -> str:
             return cached
 
         # Check PR status via gh CLI
-        pr_result = subprocess.run(
-            ["gh", "pr", "view", "--json", "state,reviewDecision,isDraft,url"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
+        try:
+            pr_result = subprocess.run(
+                ["gh", "pr", "view", "--json", "state,reviewDecision,isDraft,url"],
+                capture_output=True,
+                text=True,
+                timeout=GH_PR_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            # Cached like "no PR": a gh that hangs (offline, auth prompt) would
+            # otherwise cost the whole budget on every start within the TTL.
+            _write_pr_cache(current_branch, "")
+            return ""
 
         if pr_result.returncode != 0:
             _write_pr_cache(current_branch, "")
@@ -215,5 +229,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

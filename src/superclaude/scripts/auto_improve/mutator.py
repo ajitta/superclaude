@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from superclaude.utils import detect_refusal
+from superclaude.utils import detect_refusal, run_argv_tree
 
 DEFAULT_MODEL = "sonnet"
 ALLOWED_TOOLS = "Edit Write Read"
@@ -87,12 +87,12 @@ class Mutator:
             "--add-dir",
             str(worktree_path),
         ]
+        # run_argv_tree, not subprocess.run: on timeout it kills claude's
+        # whole process tree (tools, MCP servers), not claude alone.
         try:
-            proc = subprocess.run(
+            proc = run_argv_tree(
                 cmd,
                 cwd=str(worktree_path),
-                capture_output=True,
-                text=True,
                 timeout=self.timeout,
                 input=self.prompt,
             )

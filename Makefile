@@ -100,11 +100,16 @@ clean: ## Clean build artifacts
 
 # Run the Tests workflow on origin/master HEAD and wait; reuse a green run for that commit.
 # CI does not run on push: master is not a release channel (stable is the default branch).
-ci: ## Run the Tests workflow on origin/master and wait (CI does not run on push)
+# SHA (empty = origin/master after the fetch) is the commit that must be green; release passes
+# the HEAD it ships. A dispatch tests master HEAD, so a SHA that is not origin/master is refused.
+# Plain `=`, not `?=`: only `make ci SHA=...` sets it; a SHA in the environment is ignored.
+SHA =
+ci: ## Run the Tests workflow on origin/master (or SHA=<commit>) and wait (CI does not run on push)
 	@set -e; \
-	git fetch -q origin master; SHA=$$(git rev-parse origin/master); \
+	git fetch -q origin master; ORIGIN=$$(git rev-parse origin/master); SHA='$(SHA)'; SHA=$${SHA:-$$ORIGIN}; \
 	if [ "$$(gh run list --commit $$SHA --workflow Tests --status success --json databaseId --jq length)" != 0 ]; then \
 	  echo "✅ Tests already green for $$SHA"; exit 0; fi; \
+	test "$$SHA" = "$$ORIGIN" || { echo "❌ $$SHA is not origin/master ($$ORIGIN); a Tests dispatch would test the wrong commit"; exit 1; }; \
 	gh workflow run Tests --ref master; RID=; \
 	for i in $$(seq 1 30); do \
 	  RID=$$(gh run list --commit $$SHA --workflow Tests --event workflow_dispatch --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty'); \
@@ -114,7 +119,7 @@ ci: ## Run the Tests workflow on origin/master and wait (CI does not run on push
 	gh run watch $$RID --exit-status > /dev/null || { echo "❌ Tests failed: gh run view $$RID"; exit 1; }; \
 	echo "✅ Tests green for $$SHA"
 
-# Release master HEAD: run Tests (make ci), GitHub release v<version> (notes = the CHANGELOG entry for <version>; an empty one stops the release), then move stable to it.
+# Release master HEAD: run Tests on that SHA (make ci SHA=...), GitHub release v<version> (notes = the CHANGELOG entry for <version>; an empty one stops the release), then move stable to it.
 # Calls plain `make ci`, not $(MAKE): make runs a $(MAKE) line even under -n, which would run this whole recipe.
 release: ## Release master HEAD: make ci, GitHub release v<version>, move stable (CANARY_OK=1 after make canary-gates when core/ or hooks.json changed, after make canary-commands when a command changed)
 	@set -e; \
@@ -128,7 +133,8 @@ release: ## Release master HEAD: make ci, GitHub release v<version>, move stable
 	  echo "❌ core/ or hooks.json changed since $$PREV — run 'make canary-gates' (local claude -p), read report.md, then re-run with CANARY_OK=1"; exit 1; fi; \
 	if [ -n "$$PREV" ] && [ -n "$$(git diff --name-only $$PREV..HEAD -- src/superclaude/commands ':!src/superclaude/commands/README.md' ':!src/superclaude/commands/__init__.py')" ] && [ "$$CANARY_OK" != "1" ]; then \
 	  echo "❌ a command body changed since $$PREV — run 'make canary-commands' (the probes that invoke it), read report.md, then re-run with CANARY_OK=1"; exit 1; fi; \
-	make --no-print-directory ci; \
+	make --no-print-directory ci SHA=$$SHA; \
+	git fetch -q origin master; test "$$SHA" = "$$(git rev-parse origin/master)" || { echo "❌ origin/master moved during make ci; HEAD $$SHA is no longer what master ships"; exit 1; }; \
 	awk -v v="$$V" 'index($$0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { if (f) exit } f' CHANGELOG.md > .release-notes.md; \
 	grep -q '[^[:space:]]' .release-notes.md || { rm -f .release-notes.md; echo "❌ CHANGELOG.md has no entry for $$V"; exit 1; }; \
 	gh release create "v$$V" --target "$$SHA" --title "v$$V" --notes-file .release-notes.md; rm -f .release-notes.md; \
@@ -161,8 +167,8 @@ uninstall-local: ## Uninstall from local scope (./.claude/, kept out of git via 
 	@echo "🗑️  Uninstalling superclaude from local scope (./.claude/, kept out of git via .git/info/exclude)..."
 	uv run superclaude uninstall --scope local
 
-# Remove legacy superclaude files from ~/.claude directory
-uninstall-legacy: ## Remove old superclaude files from ~/.claude
+# Remove legacy superclaude files from $CLAUDE_CONFIG_DIR (default ~/.claude)
+uninstall-legacy: ## Remove old superclaude files from $CLAUDE_CONFIG_DIR (default ~/.claude)
 	@echo "🧹 Cleaning up legacy superclaude files..."
 	@bash scripts/uninstall_legacy.sh
 	@echo ""

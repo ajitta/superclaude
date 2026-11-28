@@ -5,7 +5,9 @@ Tests session initialization and PR status checking.
 """
 
 import json
+import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -186,6 +188,30 @@ class TestGetPrStatus:
         pr = FakeCompletedProcess(returncode=0, stdout="not json at all")
         with self._mock_subprocess(branch, pr):
             assert get_pr_status() == ""
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
+    def test_session_init_caches_gh_timeout(self, tmp_path: Path, monkeypatch):
+        """A gh that never answers is asked once, not on every start.
+
+        A timeout wrote no cache entry, so a hung ``gh`` cost the whole inner
+        budget on every session start. The stubs log each call; ``exec`` makes
+        the stub's own pid the sleeper, so the timeout kill closes the pipes.
+        """
+        import superclaude.scripts.session_init as si
+
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        calls = tmp_path / "gh_calls.log"
+        (bin_dir / "git").write_text("#!/bin/sh\necho feature/hung-gh\n")
+        (bin_dir / "gh").write_text(f"#!/bin/sh\necho x >> '{calls}'\nexec sleep 30\n")
+        for stub in ("git", "gh"):
+            (bin_dir / stub).chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setattr(si, "GH_PR_TIMEOUT_SECONDS", 1)
+
+        assert get_pr_status() == ""
+        assert get_pr_status() == ""
+        assert calls.read_text().count("x") == 1
 
     def test_timeout_returns_empty(self):
         """Returns empty string on subprocess timeout."""

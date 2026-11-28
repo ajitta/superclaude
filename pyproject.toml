@@ -42,8 +42,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest-asyncio>=0.23.0",
-    "ruff>=0.1.0",
-    "mypy>=1.0",
+    # Minor pinned to the uv.lock version: CI installs with `uv pip install --system`,
+    # which ignores the lock, and a new ruff or mypy minor changes what format/lint/typecheck report.
+    "ruff>=0.17,<0.18",
+    "mypy>=2.4,<2.5",
 ]
 
 [project.urls]

@@ -38,7 +38,9 @@ the same scope write identical blocks (the patterns are relative), a sibling
 worktree installed at a DIFFERENT scope replaces the block — marker-keyed,
 last install wins, so a project-scope install in one worktree un-excludes a
 local-scope install in another — and a removal from any worktree un-excludes
-them all.
+them all. The same holds for installs in different directories of one clone
+(the top level and ``pkg/``, say): each writes the block with its own path
+prefix, and the last one wins.
 """
 
 import re
@@ -156,9 +158,30 @@ def _collect_entries(scope: str = "local") -> List[str]:
     return entries
 
 
-def _build_block(scope: str = "local") -> str:
+def _escape_prefix(prefix: str) -> str:
+    """``prefix`` as literal gitignore pattern text.
+
+    A directory name may hold a glob character, a backslash, or start with
+    ``#`` or ``!``, which a pattern line would read as syntax. The prefix ends
+    in ``/``, so trailing spaces never reach the end of a line.
+    """
+    escaped = re.sub(r"([\\*?\[])", r"\\\1", prefix)
+    if escaped[:1] in ("#", "!"):
+        escaped = "\\" + escaped
+    return escaped
+
+
+def _build_block(scope: str = "local", prefix: str = "") -> str:
+    """The marker block for ``scope``, its patterns under ``prefix``.
+
+    ``prefix`` is the install root's path from the repository's top level
+    (``_resolve_git_exclude_file``): exclude patterns are relative to the top
+    level, so an install in ``repo/pkg`` lists ``pkg/.claude/...``. A prefix
+    also anchors ``CLAUDE.local.md``, which unprefixed matches at any depth.
+    """
+    escaped = _escape_prefix(prefix)
     lines = [MARKER_START]
-    lines.extend(_collect_entries(scope))
+    lines.extend(f"{escaped}{entry}" for entry in _collect_entries(scope))
     lines.append(MARKER_END)
     return "\n".join(lines) + "\n"
 
@@ -211,19 +234,23 @@ def _strip_one_block(
 def _holds_local_block(content: str) -> bool:
     """Whether an SC block in ``content`` was written by a local-scope install.
 
-    Only the local block lists ``CLAUDE.local.md``, under either marker
-    generation; the legacy marker text says "(local scope)" for both scopes.
+    Only the local block lists ``CLAUDE.local.md`` (prefixed when installed in
+    a subdirectory), under either marker generation; the legacy marker text
+    says "(local scope)" for both scopes.
     """
     for start_marker, end_marker in _ALL_MARKER_PAIRS:
         start = content.find(start_marker)
         end = content.find(end_marker, start) if start != -1 else -1
-        if end != -1 and "CLAUDE.local.md" in content[start:end].splitlines():
+        if end != -1 and any(
+            line == "CLAUDE.local.md" or line.endswith("/CLAUDE.local.md")
+            for line in content[start:end].splitlines()
+        ):
             return True
     return False
 
 
-def _resolve_git_exclude_file(project_root: Path) -> Optional[Path]:
-    """Resolve the ``info/exclude`` git actually reads for a project root.
+def _resolve_git_exclude_file(project_root: Path) -> Optional[Tuple[Path, str]]:
+    """Resolve the ``info/exclude`` git reads for a project root, and its prefix.
 
     ``git rev-parse --git-path info/exclude`` answers for every layout git
     knows: a regular ``.git/`` directory, a linked worktree (the COMMON
@@ -234,31 +261,62 @@ def _resolve_git_exclude_file(project_root: Path) -> Optional[Path]:
     deleted, which is the None this returns: no git directory may be conjured
     for them by ``add_git_exclude``'s ``mkdir(parents=True)``.
 
-    ``<root>/.git`` must exist, else git would walk up to an enclosing
-    repository whose exclude file is not this project's. Install is not a hot
-    path, so the subprocess is affordable here; ``utils.main_worktree_root``
-    (called from hooks) keeps its plain file reads.
+    A root inside a repository (``repo/pkg``) belongs to that repository: git
+    reads only the top level's exclude file, and its patterns are relative to
+    the top level. ``--show-prefix`` names the root's path from there
+    (``"pkg/"``; ``""`` at the top level), and the block's patterns carry it.
+    A root without its own ``.git`` is therefore not "not git": with no block
+    there, git would see every installed file as untracked.
 
-    Returns None for non-git directories, when git is unavailable, and for
-    every git failure.
+    Install is not a hot path, so the subprocess is affordable here;
+    ``utils.main_worktree_root`` (called from hooks) keeps its plain file reads.
+
+    Returns:
+        (exclude file, the root's path prefix from the top level), or None when
+        no work tree encloses the root (a plain directory, a bare repository, a
+        ``.git`` directory itself), when git is unavailable, and for every git
+        failure.
     """
-    if not (project_root / ".git").exists():
-        return None
     try:
         result = subprocess.run(
-            ["git", "-C", str(project_root), "rev-parse", "--git-path", "info/exclude"],
+            [
+                "git",
+                "-C",
+                str(project_root),
+                "rev-parse",
+                "--is-inside-work-tree",
+                "--show-prefix",
+                "--git-path",
+                "info/exclude",
+            ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
-    exclude_file = Path(result.stdout.strip())
-    if exclude_file.is_absolute():
-        return exclude_file
-    return project_root / exclude_file
+    lines = result.stdout.split("\n")
+    if len(lines) < 3 or lines[0].strip() != "true":
+        return None
+    prefix = lines[1].strip("\r")
+    exclude_file = Path(lines[2].strip())
+    if not exclude_file.is_absolute():
+        exclude_file = project_root / exclude_file
+        if ".." in exclude_file.parts:
+            # From a subdirectory git answers ``../.git/info/exclude``, relative
+            # to its physical working directory: resolve it the same way, so
+            # messages name the file and a symlinked root cannot misplace it.
+            exclude_file = exclude_file.resolve()
+    return exclude_file, prefix
+
+
+def _no_repository_message(project_root: Path, action: str = "") -> str:
+    """What install, uninstall and doctor say when no repository encloses a root."""
+    suffix = f" ({action})" if action else ""
+    return f"No enclosing git repository{suffix}: {project_root}"
 
 
 def has_legacy_gitignore_block(project_root: Path) -> bool:
@@ -274,9 +332,10 @@ def has_legacy_gitignore_block(project_root: Path) -> bool:
 
 def has_exclude_block(project_root: Path) -> bool:
     """Whether an SC block exists in ``<root>/.git/info/exclude``."""
-    exclude_file = _resolve_git_exclude_file(project_root)
-    if exclude_file is None or not exclude_file.exists():
+    resolved = _resolve_git_exclude_file(project_root)
+    if resolved is None or not resolved[0].exists():
         return False
+    exclude_file = resolved[0]
     try:
         return _has_any_marker(exclude_file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -290,9 +349,10 @@ def exclude_problem(project_root: Path) -> Optional[str]:
     crashed a local install at its last step, after every other file was
     written (install_settings._encoding_problem).
     """
-    exclude_file = _resolve_git_exclude_file(project_root)
-    if exclude_file is None:
+    resolved = _resolve_git_exclude_file(project_root)
+    if resolved is None:
         return None
+    exclude_file = resolved[0]
     return _encoding_problem(exclude_file) or _read_only_problem(exclude_file)
 
 
@@ -335,19 +395,19 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
     installs pick up newly shipped agents, and so switching scope in place
     replaces the block rather than stacking a second one.
 
-    Silent skip on non-git directories. Migrates a legacy block from
+    Silent skip when no git work tree encloses ``project_root``; a root in a
+    repository's subdirectory writes prefixed patterns into the top level's
+    exclude file. Migrates a legacy block from
     ``<root>/.gitignore`` if present.
 
     Args:
         project_root: The checkout to write the exclude block into
         scope: Install scope deciding which paths the block lists
     """
-    exclude_file = _resolve_git_exclude_file(project_root)
-    if exclude_file is None:
-        return (
-            True,
-            f"Not a git repository (skipping exclude setup): {project_root}",
-        )
+    resolved = _resolve_git_exclude_file(project_root)
+    if resolved is None:
+        return True, _no_repository_message(project_root, "skipping exclude setup")
+    exclude_file, prefix = resolved
 
     problem = _encoding_problem(exclude_file)
     if problem:
@@ -358,7 +418,7 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
     if legacy_msg is not None:
         messages.append(legacy_msg)
 
-    block = _build_block(scope)
+    block = _build_block(scope, prefix)
     replaced_local = False
 
     try:
@@ -410,11 +470,12 @@ def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
     if legacy_msg is not None:
         messages.append(legacy_msg)
 
-    exclude_file = _resolve_git_exclude_file(project_root)
-    if exclude_file is None:
+    resolved = _resolve_git_exclude_file(project_root)
+    if resolved is None:
         if not messages:
-            messages.append(f"Not a git repository: {project_root}")
+            messages.append(_no_repository_message(project_root))
         return True, "; ".join(messages)
+    exclude_file = resolved[0]
 
     if not exclude_file.exists():
         if not messages:

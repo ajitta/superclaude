@@ -14,6 +14,7 @@ import sys
 
 from superclaude.utils import (
     context_cache_file,
+    force_utf8_stdio,
     prune_fallback_ledger,
     prune_hook_state,
     read_hook_input,
@@ -74,5 +75,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

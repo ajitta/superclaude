@@ -36,17 +36,23 @@ MCP_FALLBACKS: dict[str, str] = {
 def _load_fallback_data() -> dict[str, dict[str, str]]:
     """Load fallback notification data.
 
+    A ledger that cannot be read or is not a JSON object reads as empty, so the
+    hint shows again instead of the prompt hook crashing (context_loader calls
+    this on every MCP trigger). A session entry that is not an object is
+    dropped for the same reason.
+
     Returns:
         Dict mapping session_id to dict of {mcp_name: notified_at}
     """
-    if not MCP_FALLBACK_FILE.exists():
-        return {}
-
     try:
-        data: dict[str, dict[str, str]] = json.loads(MCP_FALLBACK_FILE.read_text())
-        return data
-    except (json.JSONDecodeError, OSError):
+        if not MCP_FALLBACK_FILE.exists():
+            return {}
+        data = json.loads(MCP_FALLBACK_FILE.read_text(encoding="utf-8"))
+    except (ValueError, OSError):  # JSONDecodeError and UnicodeDecodeError
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: hints for key, hints in data.items() if isinstance(hints, dict)}
 
 
 def _save_fallback_data(data: dict[str, dict[str, str]]) -> None:

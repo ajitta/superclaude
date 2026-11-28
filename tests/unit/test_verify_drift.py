@@ -130,7 +130,7 @@ class TestDriftDetection:
         assert result["components"]["commands"]["files"]["build.md"] == DRIFTED
 
     def test_extra_file_detected(self, tmp_path):
-        """Target file not in source → EXTRA."""
+        """A command a release shipped and this one does not → EXTRA."""
         src_root, base_path = _setup_full(
             tmp_path,
             {
@@ -140,13 +140,34 @@ class TestDriftDetection:
         from superclaude.cli.install_paths import COMPONENTS
 
         tgt_sub = COMPONENTS["commands"][1]
-        (base_path / tgt_sub / "orphan.md").write_text("extra", encoding="utf-8")
+        (base_path / tgt_sub / "spawn.md").write_text("extra", encoding="utf-8")
 
         with _mock_package_root(src_root):
             result = verify_drift(base_path, verbose=True)
 
         assert result["total_extra"] >= 1
-        assert result["components"]["commands"]["files"]["orphan.md"] == EXTRA
+        assert result["components"]["commands"]["files"]["spawn.md"] == EXTRA
+
+    def test_users_own_command_is_not_drift(self, tmp_path):
+        """Install keeps a commands/sc file no release shipped, so it is
+        listed as not superclaude's, not EXTRA that `update` would clear."""
+        src_root, base_path = _setup_full(
+            tmp_path,
+            {
+                "commands": {"build.md": ("src", "src")},
+            },
+        )
+        from superclaude.cli.install_paths import COMPONENTS
+
+        tgt_sub = COMPONENTS["commands"][1]
+        (base_path / tgt_sub / "mine.md").write_text("mine", encoding="utf-8")
+
+        with _mock_package_root(src_root):
+            result = verify_drift(base_path, verbose=True)
+
+        assert "mine.md" not in result["components"]["commands"]["files"]
+        assert result["clean"] is True
+        assert result["not_shipped"] == [base_path / tgt_sub / "mine.md"]
 
     def test_claude_sc_md_checked(self, tmp_path):
         """CLAUDE_SC.md is separately verified."""
@@ -182,3 +203,29 @@ class TestDriftDetection:
             result = verify_drift(base_path, verbose=False)
 
         assert result["components"]["commands"]["files"] == {}
+
+
+def test_verify_drift_cli_does_not_send_the_users_command_to_update(
+    tmp_path, monkeypatch
+):
+    """`update` keeps a commands/sc file no release shipped, so verify-drift
+    names it as the user's and does not advise `update` for it."""
+    from click.testing import CliRunner
+
+    from superclaude.cli.install_components import install_all
+    from superclaude.cli.main import main
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    base = tmp_path / ".claude"
+    install_all(base_path=base, force=True, scope="project")
+    mine = base / "commands" / "sc" / "mine.md"
+    mine.write_text("my command\n", encoding="utf-8")
+
+    result = CliRunner().invoke(main, ["verify-drift", "--scope", "project"])
+
+    assert result.exit_code == 0, result.output
+    assert "No drift detected" in result.output
+    assert "not shipped by SuperClaude" in result.output
+    assert str(mine) in result.output
+    assert "update" not in result.output

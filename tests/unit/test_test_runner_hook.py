@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from superclaude.scripts import test_runner_hook as hook
+
+
+@pytest.fixture(autouse=True)
+def _project_is_tmp_path(tmp_path, monkeypatch):
+    """Edited files in these tests live under tmp_path, the project root: the
+    hook runs nothing for a file outside the project."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
 
 
 def _feed_stdin(monkeypatch, file_path):
@@ -264,3 +273,212 @@ def test_own_timeout_is_below_the_hooks_json_timeout() -> None:
     assert timeouts, "hooks.json registers no test_runner_hook"
     for t in timeouts:
         assert hook.TEST_TIMEOUT_SECONDS + 5 <= t, (hook.TEST_TIMEOUT_SECONDS, t)
+
+
+class TestProjectBoundaryAndLock:
+    """One test run per project at a time, and only for project files."""
+
+    def test_test_runner_ignores_files_outside_project_root(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        project = tmp_path / "proj"
+        project.mkdir()
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+        outside = tmp_path / "other"
+        outside.mkdir()
+        (outside / "Makefile").write_text("test:\n\ttouch pwned\n")
+        edited = outside / "a.py"
+        edited.write_text("")
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(edited))
+
+        hook.main()
+
+        assert calls == []
+        assert capsys.readouterr().out == ""
+
+    def test_relative_path_is_read_from_the_project_root(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        (tmp_path / "Makefile").write_text("test:\n\ttrue\n")
+        (tmp_path / "a.c").write_text("")
+        elsewhere = tmp_path.parent / f"{tmp_path.name}-cwd"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, "a.c")
+
+        hook.main()
+
+        assert len(calls) == 1
+
+    def test_test_runner_skips_when_lock_held(self, monkeypatch, capsys, tmp_path):
+        lock = hook.lock_file()
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("12345")
+        try:
+            calls = _capture_run(monkeypatch)
+            _feed_stdin(monkeypatch, str(tmp_path / "ops.py"))
+            (tmp_path / "Makefile").write_text("test:\n\ttrue\n")
+
+            hook.main()
+
+            assert calls == []
+            msg = json.loads(capsys.readouterr().out)["systemMessage"]
+            assert "not run" in msg and "already running" in msg
+            assert lock.exists(), "the other run's lock must stay"
+        finally:
+            lock.unlink(missing_ok=True)
+
+    def test_stale_lock_is_reclaimed(self, monkeypatch, capsys, tmp_path):
+        lock = hook.lock_file()
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("12345")
+        old = time.time() - hook.LOCK_STALE_SECONDS - 5
+        os.utime(lock, (old, old))
+        (tmp_path / "Makefile").write_text("test:\n\ttrue\n")
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(tmp_path / "a.c"))
+
+        hook.main()
+
+        assert len(calls) == 1
+        assert not lock.exists()
+
+    def test_lock_is_held_during_the_run_and_removed_after(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        (tmp_path / "Makefile").write_text("test:\n\ttrue\n")
+        seen = []
+
+        def fake_run(cmd, **kwargs):
+            seen.append(hook.lock_file().exists())
+            raise subprocess.TimeoutExpired(cmd, 1)
+
+        monkeypatch.setattr(hook, "run_shell", fake_run)
+        _feed_stdin(monkeypatch, str(tmp_path / "a.c"))
+
+        hook.main()
+
+        assert seen == [True]
+        assert not hook.lock_file().exists()
+
+    def test_lock_is_per_project(self, monkeypatch, tmp_path):
+        first = hook.lock_file()
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path / "elsewhere"))
+        assert hook.lock_file() != first
+
+    def test_unwritable_state_dir_still_runs(self, monkeypatch, capsys, tmp_path):
+        # The lock must never stop the hook for good: no state dir, no lock,
+        # the run goes ahead as before.
+        blocker = tmp_path / "blocker"
+        blocker.write_text("")
+        monkeypatch.setattr(hook, "lock_file", lambda: blocker / "x" / "t.lock")
+        (tmp_path / "Makefile").write_text("test:\n\ttrue\n")
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(tmp_path / "a.c"))
+
+        hook.main()
+
+        assert len(calls) == 1
+
+
+class TestRunnerLookupStaysInProject:
+    """The test command is looked up only inside the project; a Makefile
+    or package.json above project_root() is another tree's and never runs."""
+
+    def _project_in(self, outer, monkeypatch):
+        project = outer / "proj"
+        (project / "src").mkdir(parents=True)
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+        edited = project / "src" / "a.py"
+        edited.write_text("")
+        return edited
+
+    @pytest.mark.parametrize("with_git", [True, False], ids=["git-above", "no-git"])
+    def test_parent_makefile_does_not_run(
+        self, monkeypatch, capsys, tmp_path, with_git
+    ):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        if with_git:
+            (tmp_path / ".git").mkdir()
+        (outer / "Makefile").write_text("test:\n\ttouch PWNED\n")
+        edited = self._project_in(outer, monkeypatch)
+
+        assert hook.detect_test_command(str(edited)) is None
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(edited))
+        hook.main()
+        assert calls == []
+        assert capsys.readouterr().out == ""
+
+    def test_parent_package_json_does_not_run(self, monkeypatch, capsys, tmp_path):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        (outer / "package.json").write_text(
+            json.dumps({"scripts": {"test": "touch PWNED"}})
+        )
+        edited = self._project_in(outer, monkeypatch)
+
+        assert hook.detect_test_command(str(edited)) is None
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(edited))
+        hook.main()
+        assert calls == []
+
+    def test_parent_pyproject_does_not_run_authoring_tests(self, monkeypatch, tmp_path):
+        outer = tmp_path / "outer"
+        (outer / "proj" / "superclaude" / "agents").mkdir(parents=True)
+        (outer / "pyproject.toml").write_text("")
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(outer / "proj"))
+        edited = outer / "proj" / "superclaude" / "agents" / "x.md"
+        edited.write_text("")
+
+        assert hook.detect_authoring_test(str(edited)) is None
+
+    def test_marker_at_project_root_still_found(self, monkeypatch, tmp_path):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        (outer / "Makefile").write_text("test:\n\ttouch PWNED\n")
+        edited = self._project_in(outer, monkeypatch)
+        (edited.parents[1] / "Makefile").write_text("test:\n\ttrue\n")
+
+        cmd, cwd = hook.detect_test_command(str(edited))
+        assert cmd == "make test"
+        assert Path(cwd).resolve() == edited.parents[1].resolve()
+
+
+@pytest.mark.parametrize("tool_input", [None, "x.py", ["x.py"], 3])
+def test_non_object_tool_input_is_ignored(monkeypatch, capsys, tool_input):
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"tool_input": tool_input}))
+    )
+    monkeypatch.setenv("SUPERCLAUDE_AUTO_TEST", "1")
+    calls = _capture_run(monkeypatch)
+
+    hook.main()
+
+    assert calls == []
+    assert capsys.readouterr().out == ""
+
+
+def test_stale_lock_age_is_at_least_the_hooks_json_timeout() -> None:
+    # A lock younger than the hook timeout may belong to a live run; one older
+    # cannot, because Claude Code has ended that hook by then.
+    import superclaude
+
+    hooks = json.loads(
+        (Path(superclaude.__file__).parent / "hooks" / "hooks.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    timeouts = [
+        h["timeout"]
+        for groups in hooks["hooks"].values()
+        for group in groups
+        for h in group.get("hooks", [])
+        if h.get("command", "").endswith("test_runner_hook")
+    ]
+    assert timeouts
+    assert hook.LOCK_STALE_SECONDS >= max(timeouts)

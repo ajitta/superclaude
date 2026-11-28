@@ -214,6 +214,9 @@ def _unwritable_settings(
     a writable directory allows, so a 0444 settings file was replaced with exit
     0: the one way a user has to pin the file was ignored. ``check_mode=False``
     is for a reader (doctor), which the mode does not concern.
+
+    Nor is an object whose ``hooks`` value has a shape merge and removal cannot
+    walk (``_hooks_shape_problem``).
     """
     if not settings_file.exists():
         return None
@@ -235,6 +238,88 @@ def _unwritable_settings(
         return (
             f"{settings_file} is valid JSON but not an object; fix it or move it aside"
         )
+    problem = _hooks_shape_problem(data.get("hooks", {}))
+    if problem:
+        return f"{settings_file} has a malformed hooks section: {problem}; fix it or move it aside"
+    return None
+
+
+_JSON_TYPE_NAMES = {
+    dict: "an object",
+    list: "an array",
+    str: "a string",
+    bool: "a boolean",
+    int: "a number",
+    float: "a number",
+    type(None): "null",
+}
+
+
+def _hooks_shape_problem(hooks: object) -> Optional[str]:
+    """Which key of a settings ``hooks`` value has the wrong JSON type, or None.
+
+    Merge and removal walk ``hooks`` as an object of event arrays, each entry an
+    object whose ``hooks`` is an array of objects, and read some of their keys
+    as strings or scalars (``_ENTRY_FIELDS``, ``_INNER_FIELDS``). Any other shape raised
+    AttributeError or TypeError half-way: install after copying its content,
+    uninstall after deleting it. Names the first bad key
+    as a path (``hooks.Stop[0].hooks``) so the user knows what to fix.
+    """
+
+    def wrong(path: str, value: object, expected: str) -> str:
+        return (
+            f"{path} is {_JSON_TYPE_NAMES.get(type(value), 'a value')}, not {expected}"
+        )
+
+    if not isinstance(hooks, dict):
+        return wrong("hooks", hooks, "an object")
+    for event, entries in hooks.items():
+        path = f"hooks.{event}"
+        if not isinstance(entries, list):
+            return wrong(path, entries, "an array")
+        for i, entry in enumerate(entries):
+            entry_path = f"{path}[{i}]"
+            if not isinstance(entry, dict):
+                return wrong(entry_path, entry, "an object")
+            problem = _field_problem(entry, entry_path, _ENTRY_FIELDS, wrong)
+            if problem:
+                return problem
+            inner = entry.get("hooks", [])
+            if not isinstance(inner, list):
+                return wrong(f"{entry_path}.hooks", inner, "an array")
+            for j, hook in enumerate(inner):
+                hook_path = f"{entry_path}.hooks[{j}]"
+                if not isinstance(hook, dict):
+                    return wrong(hook_path, hook, "an object")
+                problem = _field_problem(hook, hook_path, _INNER_FIELDS, wrong)
+                if problem:
+                    return problem
+    return None
+
+
+# The keys merge and removal read from an entry and an inner hook, when present,
+# with the types they need. `command` and `_comment` go through string tests
+# (`marker in comment`, `.strip()`); `matcher`, `type` and `timeout` go into the
+# hashable signature `_dedup_hook_array` builds, so they must be JSON scalars.
+_SCALAR = (str, int, float, bool, type(None))
+_ENTRY_FIELDS = {"matcher": (str, "a string"), "_comment": (str, "a string")}
+_INNER_FIELDS = {
+    "command": (str, "a string"),
+    "_comment": (str, "a string"),
+    "type": (_SCALAR, "a string, number, boolean or null"),
+    "timeout": (_SCALAR, "a number, string, boolean or null"),
+}
+
+
+def _field_problem(
+    obj: dict,
+    path: str,
+    fields: dict,
+    wrong: Callable[[str, object, str], str],
+) -> Optional[str]:
+    for key, (types, expected) in fields.items():
+        if key in obj and not isinstance(obj[key], types):
+            return wrong(f"{path}.{key}", obj[key], expected)
     return None
 
 
@@ -333,10 +418,15 @@ def _hook_entry_signature(hook_entry: dict) -> tuple:
     surrounding metadata (`_comment`, etc.).
     """
     matcher = hook_entry.get("matcher", "")
+    # Sorted by repr: a timeout of 5 beside a missing one (None) cannot be
+    # compared, and raised TypeError on a valid settings file.
     inner = tuple(
         sorted(
-            (h.get("type", ""), h.get("command", ""), h.get("timeout"))
-            for h in hook_entry.get("hooks", [])
+            (
+                (h.get("type", ""), h.get("command", ""), h.get("timeout"))
+                for h in hook_entry.get("hooks", [])
+            ),
+            key=repr,
         )
     )
     return (matcher, inner)

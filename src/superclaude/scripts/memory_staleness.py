@@ -1,8 +1,12 @@
 """SessionStart hook: warn about stale Claude Code memory entries.
 
-Scans the current project's CC memory directory and prints a stderr summary
-of any entry whose `verified: <YYYY-MM-DD>` frontmatter is older than the
-threshold (default 90 days; configurable via SUPERCLAUDE_MEMORY_STALE_DAYS).
+Scans the current project's CC memory directory and reports any entry whose
+`verified: <YYYY-MM-DD>` frontmatter is older than the threshold (default 90
+days; configurable via SUPERCLAUDE_MEMORY_STALE_DAYS).
+
+The report is SessionStart JSON on stdout: ``hookSpecificOutput.additionalContext``
+puts it in Claude's context and ``systemMessage`` shows it to the user; stderr
+from a hook that exits 0 reaches neither.
 
 Non-blocking: exits 0 even when stale entries are found. The warning's only
 purpose is to convert silent memory degradation into a visible signal.
@@ -12,13 +16,18 @@ Source: docs/archive/specs/retrospective-followups-discovery-ajitta-2026-04-25.m
 
 from __future__ import annotations
 
+import json
 import os
 import re
-import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from superclaude.utils import claude_projects_dir_name, project_root, user_claude_dir
+from superclaude.utils import (
+    claude_projects_dir_name,
+    force_utf8_stdio,
+    project_root,
+    user_claude_dir,
+)
 
 DEFAULT_THRESHOLD_DAYS = 90
 ENV_THRESHOLD = "SUPERCLAUDE_MEMORY_STALE_DAYS"
@@ -102,11 +111,25 @@ def main() -> int:
     stale = scan_stale_entries(project_memory_dir(), threshold)
     if stale:
         names = ", ".join(p.name for p in stale)
-        sys.stderr.write(
-            f"⚠️  {len(stale)} memory entries verified > {threshold} days ago: [{names}]\n"
+        warning = (
+            f"⚠️ {len(stale)} memory entries verified > {threshold} days ago: "
+            f"[{names}] — re-check them before relying on them"
+        )
+        print(
+            json.dumps(
+                {
+                    "systemMessage": warning,
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": warning,
+                    },
+                },
+                ensure_ascii=False,
+            )
         )
     return 0
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     raise SystemExit(main())

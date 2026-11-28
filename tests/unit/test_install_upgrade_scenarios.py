@@ -313,7 +313,7 @@ def test_shipped_names_history_lists_every_current_name() -> None:
     history = json.loads(
         (FIXTURES / "shipped_names_history.json").read_text(encoding="utf-8")
     )
-    for kind in ("agents", "output-styles", "skills"):
+    for kind in ("agents", "output-styles", "skills", "commands"):
         recorded = {row["name"] for row in history["names"][kind] if row["shipped_now"]}
         assert recorded == shipped_names(kind), kind
 
@@ -811,6 +811,28 @@ def test_v3_update_refuses_another_scopes_install_in_the_same_base(
     assert snapshot(tmp_path) == before
 
 
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry-run"])
+def test_uninstall_refuses_scope_mismatch(
+    tmp_path: Path, monkeypatch, dry_run: bool
+) -> None:
+    """`uninstall --scope local --yes` over a project install refuses, as
+    `update` does, instead of deleting its content and leaving its
+    settings.json hooks and CLAUDE.md import behind."""
+    _home, project, _base = fresh_install(tmp_path, monkeypatch, "project")
+    before = snapshot(tmp_path)
+
+    args = ["uninstall", "--scope", "local", "--yes"]
+    if dry_run:
+        args.append("--dry-run")
+    result = CliRunner().invoke(main, args)
+
+    output = all_output(result)
+    assert result.exit_code == 1, output
+    assert "is a project install, not local" in output, output
+    assert f"'superclaude uninstall --scope project' from {project}" in output, output
+    assert snapshot(tmp_path) == before
+
+
 @pytest.mark.parametrize("era", ERAS)
 def test_v3_update_still_refreshes_every_era_at_its_scope(
     tmp_path: Path, monkeypatch, era: str
@@ -1284,6 +1306,11 @@ def test_q10_every_retired_name_is_on_a_retired_list() -> None:
     assert retired_names("agents") <= set(install_paths.RETIRED_AGENT_FILES), REGENERATE
     assert retired_names("output-styles") == set(), REGENERATE
     assert retired_names("skills") <= set(install_paths.LEGACY_SKILL_NAMES), REGENERATE
+    # Equal, not a subset: install removes every listed command name, so a name
+    # no release shipped would delete a file the user made in commands/sc.
+    assert retired_names("commands") == set(install_paths.RETIRED_COMMAND_FILES), (
+        REGENERATE
+    )
 
 
 @pytest.mark.parametrize(
@@ -2399,6 +2426,83 @@ def test_c12_uninstall_keeps_what_the_user_put_there(
     assert json.loads((base / "settings.json").read_text(encoding="utf-8")) == {
         "model": "opus"
     }
+
+
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_uninstall_leaves_no_phantom_install_behind_the_users_commands(
+    tmp_path: Path, monkeypatch, scope: str
+) -> None:
+    """A commands/sc kept for the user's own file is no install: doctor, a
+    repeat uninstall and install detection all read the scope as empty."""
+    from superclaude.cli.install_paths import has_install
+
+    _home, _project, base = fresh_install(tmp_path, monkeypatch, scope)
+    mine = base / "commands" / "sc" / "mine.md"
+    mine.write_text("mine\n", encoding="utf-8")
+
+    first = CliRunner().invoke(main, ["uninstall", "--scope", scope, "-y"])
+
+    assert first.exit_code == 0, all_output(first)
+    assert mine.read_text(encoding="utf-8") == "mine\n"
+    assert has_install(base) is False
+    doctor = CliRunner().invoke(main, ["doctor", "--scope", scope])
+    assert "differ from this release" not in all_output(doctor), all_output(doctor)
+    assert "update --scope" not in all_output(doctor), all_output(doctor)
+
+    before = snapshot(tmp_path)
+    again = CliRunner().invoke(main, ["uninstall", "--scope", scope, "-y"])
+
+    output = all_output(again)
+    assert again.exit_code == 0, output
+    assert "is a user install" not in output, output
+    assert "Removed: 0" not in output, output
+    assert "⏭️  No SC command files in" in output, output
+    assert str(mine) in output, output
+    assert snapshot(tmp_path) == before
+
+
+def test_no_also_exists_advice_for_a_home_holding_only_the_users_commands(
+    tmp_path: Path, monkeypatch
+) -> None:
+    home, _project, base = fresh_install(tmp_path, monkeypatch, "user")
+    (base / "commands" / "sc" / "mine.md").write_text("mine\n", encoding="utf-8")
+    assert (
+        CliRunner().invoke(main, ["uninstall", "--scope", "user", "-y"]).exit_code == 0
+    )
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+
+    install = CliRunner().invoke(main, ["install", "--scope", "user"])
+    doctor = CliRunner().invoke(main, ["doctor", "--scope", "user"])
+
+    for result in (install, doctor):
+        assert "also exists" not in all_output(result), all_output(result)
+    assert (home / ".claude" / "commands" / "sc" / "mine.md").is_file()
+
+
+@pytest.mark.parametrize(
+    ("names", "installed"),
+    [
+        (["analyze.md"], True),  # a name this release ships
+        (["sc.md"], True),  # a retired, upstream-era name
+        (["mine.md", "spawn.md"], True),
+        (["mine.md"], False),
+        (["notes.txt"], False),
+        ([], False),
+    ],
+)
+def test_has_install_reads_commands_sc_by_its_names(
+    tmp_path: Path, names: list, installed: bool
+) -> None:
+    """The v4.1.x pip CLI installed only commands/sc, so a shipped or retired
+    command name there is still an install; a user's own file alone is not."""
+    from superclaude.cli.install_paths import has_install
+
+    sc_dir = tmp_path / ".claude" / "commands" / "sc"
+    sc_dir.mkdir(parents=True)
+    for name in names:
+        (sc_dir / name).write_text("x\n", encoding="utf-8")
+
+    assert has_install(tmp_path / ".claude") is installed
 
 
 def test_c12_local_uninstall_warns_when_agent_memory_loses_its_exclude(

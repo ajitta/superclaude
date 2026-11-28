@@ -13,7 +13,7 @@ description: Route a request by brainstorm, direct or wave strategy, orchestrate
   1. Analyze: parse intent + classify complexity
   2. Strategy: Brainstorm (vague) | Direct (precise: main thread, no orchestration) | Wave (multi-domain)
   3. Delegate: split the work into independent streams, one `general-purpose` sub-agent per stream under the delegate packet rule in core/rules/RULES_DELEGATION.md; the stream's domain checks (API contract, security, UI, tests) go into its prompt
-  4. Monitor: track progress with TaskList/TaskUpdate
+  4. Monitor: track progress with the session's task tool (TaskList/TaskUpdate, or TodoWrite) when it has one, else a `- [ ]` checklist in the response
   5. Improve: write patterns and mistakes (phenomenon, root cause, why missed, fix, prevention) to `.claude/memories/learnings_[topic].md`, as /sc:save --type learnings does
   </flow>
 

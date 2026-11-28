@@ -11,7 +11,9 @@ directories Claude Code shares with the user (agents/, output-styles/,
 skills/) only names superclaude shipped count: a retired agent name is EXTRA, a
 retired skill directory RETIRED while its SKILL.md is superclaude's (install
 then removes its shipped files; what it keeps is the user's, not drift),
-anything else is not ours.
+anything else is not ours. In commands/sc a retired command name is EXTRA; a
+.md no release shipped is the user's (install keeps it), listed apart as
+`not_shipped`, not drift.
 Restated for the user in the `superclaude verify-drift` help text; keep the
 two in step.
 """
@@ -32,6 +34,7 @@ from .install_paths import (
     dir_names,
     find_legacy_skills,
     find_retired_agents,
+    find_unshipped_commands,
     md_names,
     scope_command,
 )
@@ -115,6 +118,8 @@ def _check_component(component: str, base_path: Path) -> Dict[str, str]:
     if component in SHARED_TARGET_COMPONENTS:
         retired = _RETIRED_FILES.get(component)
         extra &= {p.name for p in retired(base_path)} if retired else set()
+    if component == "commands":
+        extra -= {p.name for p in find_unshipped_commands(base_path)}
     for filename in sorted(extra):
         results[filename] = EXTRA
 
@@ -217,6 +222,7 @@ def verify_drift(base_path: Path, verbose: bool = False) -> Dict[str, Any]:
         "total_missing": totals[MISSING],
         "total_extra": totals[EXTRA],
         "total_retired": totals[RETIRED],
+        "not_shipped": find_unshipped_commands(base_path),
         "clean": issues == 0,
     }
 

@@ -350,6 +350,7 @@ def _check_git_exclude(base_path: Path, scope: str) -> Dict[str, Any]:
         Check result dict
     """
     from .install_git_exclude import (
+        _no_repository_message,
         _resolve_git_exclude_file,
         exclude_problem,
         has_exclude_block,
@@ -357,13 +358,14 @@ def _check_git_exclude(base_path: Path, scope: str) -> Dict[str, Any]:
 
     label = ".git/info/exclude block"
     project_root = base_path.parent
-    exclude_file = _resolve_git_exclude_file(project_root)
-    if exclude_file is None:
+    resolved = _resolve_git_exclude_file(project_root)
+    if resolved is None:
         return {
             "name": label,
             "passed": True,
-            "details": [f"Not a git repository: {project_root}"],
+            "details": [_no_repository_message(project_root)],
         }
+    exclude_file = resolved[0]
     problem = exclude_problem(project_root)
     if problem:
         return {"name": label, "passed": False, "details": [problem]}

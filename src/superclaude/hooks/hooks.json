@@ -140,6 +140,19 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "_comment": "[superclaude] safety — circuit breaker records every failed call (Claude Code reports failures here, not on PostToolUse)",
+            "type": "command",
+            "command": "superclaude hook loop_guard",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

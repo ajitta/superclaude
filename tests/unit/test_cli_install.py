@@ -891,14 +891,24 @@ class TestLegacySkillsArePrunedOnUpgrade:
         assert "pre-removal" not in message
 
 
+def _retired_command_names() -> list:
+    """Command names a release shipped and this one does not (the history)."""
+    history = Path(__file__).resolve().parents[1] / "fixtures"
+    names = json.loads(
+        (history / "shipped_names_history.json").read_text(encoding="utf-8")
+    )["names"].get("commands", [])
+    return sorted(row["name"] for row in names if not row["shipped_now"])
+
+
 class TestUnshippedFilesArePrunedOnUpgrade:
     """A file a release stopped shipping must not survive an upgrade.
 
     Installing copies files, so without a prune an upgrade leaves the old ones:
     /sc:spawn kept running its pre-removal body, and MCP_Serena.md outlived the
-    Serena removal. In the directories only superclaude writes, anything the
-    source no longer ships goes; in the shared agents/ only a file under a
-    RETIRED_AGENT_FILES name holding a text superclaude shipped does.
+    Serena removal. In superclaude/ anything the source no longer ships goes. In
+    commands/sc only a name a release shipped goes; a file the user made there
+    stays, and install names it. In the shared agents/ only a file under a
+    RETIRED_AGENT_FILES name holding a text superclaude shipped goes.
     """
 
     UNSHIPPED = (
@@ -915,6 +925,7 @@ class TestUnshippedFilesArePrunedOnUpgrade:
     KEPT = (
         "agents/my-own-agent.md",
         "commands/sc/notes.txt",
+        "commands/sc/mine.md",
         "superclaude/scripts/legacy_hook.py",
     )
 
@@ -944,8 +955,43 @@ class TestUnshippedFilesArePrunedOnUpgrade:
         assert (tmp_path / "skills/sc-prompt/SKILL.md").exists()
         assert "no longer ships" in message
 
+    def test_install_removes_command_shipped_before_but_not_now(self, tmp_path):
+        """Every name in the shipped-names history that this release does not
+        ship is superclaude's, so install removes it whatever it holds."""
+        names = _retired_command_names()
+        assert "spawn.md" in names
+        sc_dir = tmp_path / "commands" / "sc"
+        sc_dir.mkdir(parents=True)
+        for name in names:
+            (sc_dir / name).write_text("old body", encoding="utf-8")
+
+        success, message = install_all(base_path=tmp_path, force=False, scope="project")
+
+        assert success is True, message
+        assert [n for n in names if (sc_dir / n).exists()] == []
+        assert "no longer ships" in message
+        assert "not shipped by SuperClaude" not in message
+
+    @pytest.mark.parametrize("force", [True, False])
+    def test_install_keeps_user_file_never_shipped_in_commands_sc(
+        self, tmp_path, force
+    ):
+        """A .md no release shipped is the user's; install keeps it and says so."""
+        mine = tmp_path / "commands" / "sc" / "mine.md"
+        mine.parent.mkdir(parents=True)
+        mine.write_text("my command\n", encoding="utf-8")
+
+        success, message = install_all(base_path=tmp_path, force=force, scope="project")
+
+        assert success is True, message
+        assert mine.read_text(encoding="utf-8") == "my command\n"
+        assert "not shipped by SuperClaude" in message
+        assert str(mine) in message
+        assert "no longer ships" not in message
+
     def test_install_keeps_what_superclaude_does_not_own(self, tmp_path):
-        """Other agents, non-.md files and the legacy hook script copies stay."""
+        """Other agents, the user's own commands, non-.md files and the legacy
+        hook script copies stay."""
         self._seed(tmp_path, [*self.UNSHIPPED, *self.KEPT])
 
         install_all(base_path=tmp_path, force=True, scope="project")
@@ -977,9 +1023,13 @@ class TestUnshippedFilesArePrunedOnUpgrade:
         _success, message = install_all(base_path=tmp_path, force=True, scope="project")
 
         assert "no longer ships" not in message
+        assert "not shipped by SuperClaude" not in message
 
-    def test_update_removes_them(self, tmp_path, monkeypatch):
-        """`superclaude update` is the upgrade command, so it must prune too."""
+    def test_update_removes_them_and_keeps_the_users_command(
+        self, tmp_path, monkeypatch
+    ):
+        """`superclaude update` is the upgrade command: it prunes what a release
+        shipped and keeps the user's own commands/sc file."""
         from click.testing import CliRunner
 
         from superclaude.cli.main import main
@@ -997,6 +1047,71 @@ class TestUnshippedFilesArePrunedOnUpgrade:
         for rel in self.KEPT:
             assert (base / rel).exists(), f"{rel} was not superclaude's to remove"
         assert "no longer ships" in result.output
+        assert "not shipped by SuperClaude" in result.output
+        assert "mine.md" in result.output
+
+
+class TestUninstallKeepsTheUsersCommands:
+    """Uninstall removes from commands/sc only what a release shipped there.
+
+    Install and verify-drift call a .md no release shipped the user's, so
+    uninstall keeps it too, names it, and removes the directory only once empty.
+    """
+
+    def _install_with(self, tmp_path, extra=()):
+        install_all(base_path=tmp_path, force=True, scope="project")
+        sc_dir = tmp_path / "commands" / "sc"
+        for name in extra:
+            (sc_dir / name).write_text("mine\n", encoding="utf-8")
+        return sc_dir
+
+    def test_user_file_survives_and_is_named(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md", "notes.txt"])
+        retired = _retired_command_names()
+        for name in retired:
+            (sc_dir / name).write_text("old body", encoding="utf-8")
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert sorted(p.name for p in sc_dir.iterdir()) == ["mine.md", "notes.txt"]
+        assert (sc_dir / "mine.md").read_text(encoding="utf-8") == "mine\n"
+        assert "not shipped by SuperClaude" in message
+        assert str(sc_dir / "mine.md") in message
+        assert str(sc_dir / "notes.txt") in message
+
+    def test_kept_folder_is_marked_as_a_folder(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md"])
+        (sc_dir / "sub").mkdir()
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert "Kept 2 file(s) or folder(s)" in message
+        lines = message.splitlines()
+        assert f"   {sc_dir / 'sub'}/" in lines
+        assert f"   {sc_dir / 'mine.md'}" in lines
+
+    def test_shipped_and_retired_files_go_and_the_empty_dir_with_them(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, _retired_command_names())
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert not sc_dir.exists()
+        assert not (tmp_path / "commands").exists()
+        assert "not shipped by SuperClaude" not in message
+
+    def test_dry_run_names_kept_files_and_changes_nothing(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md"])
+        before = sorted(p.name for p in sc_dir.iterdir())
+
+        _ok, message = uninstall_all(base_path=tmp_path, scope="project", dry_run=True)
+
+        assert sorted(p.name for p in sc_dir.iterdir()) == before
+        assert "[DRY-RUN] Would keep" in message
+        assert "not shipped by SuperClaude" in message
+        assert str(sc_dir / "mine.md") in message
 
 
 class TestHookCommandsCarryNoMachineBytes:

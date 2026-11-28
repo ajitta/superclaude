@@ -32,6 +32,32 @@ if TYPE_CHECKING:
 # reason.
 
 
+def force_utf8_stdio() -> None:
+    """Make stdin, stdout and stderr UTF-8, replacing what does not decode.
+
+    Claude Code writes a hook's stdin as UTF-8 and reads its stdout as UTF-8.
+    Python on Windows encodes pipes with the ANSI code page instead (cp949 on a
+    Korean install, cp1252 on a Western one), so without this a Korean prompt
+    failed to decode — ``read_hook_stdin`` returned "" and nothing was injected
+    — and a mode file holding an em dash failed to encode, exiting 1 with a
+    traceback. Every hook entry calls this before reading or printing:
+    ``hook_dispatch.run_hook`` for ``superclaude hook <name>``, and each script's
+    ``__main__`` block for ``python <script>.py``.
+
+    ``errors="replace"`` rather than strict: a hook must never fail on its own
+    I/O. A stream with no ``reconfigure`` (pytest's capture, ``None`` under
+    pythonw) is left as it is, and one that refuses is ignored.
+    """
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
 def read_hook_stdin() -> str:
     """Raw text Claude Code piped to a hook; "" on a tty or an unreadable stdin."""
     try:
@@ -104,6 +130,49 @@ def run_shell(
     instead, so the same path runs. A descendant that leaves the session itself
     (``setsid``) is out of reach.
     """
+    return _run_tree(cmd, shell=True, timeout=timeout, cwd=cwd, text={"text": True})
+
+
+def run_argv_tree(
+    argv: list[str],
+    *,
+    timeout: float,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    input: str | None = None,
+) -> "subprocess.CompletedProcess[str]":
+    """``run_shell`` for an argv list: no shell, the same tree kill.
+
+    ``subprocess.run(argv, timeout=...)`` kills only the direct child. A
+    grandchild it started (``claude -p`` runs tools and MCP servers, a
+    ``prettier.cmd`` shim runs node) keeps running, and while it holds the
+    output pipes ``run`` waits for it after the timeout. Here the timeout, an
+    interrupt or a termination signal kills the whole tree, as in
+    ``run_shell``. ``input`` goes to stdin; text is UTF-8 both ways with
+    undecodable bytes replaced, so the locale code page never decides.
+    """
+    return _run_tree(
+        argv,
+        shell=False,
+        timeout=timeout,
+        cwd=cwd,
+        env=env,
+        input=input,
+        text={"encoding": "utf-8", "errors": "replace"},
+    )
+
+
+def _run_tree(
+    args: "str | list[str]",
+    *,
+    shell: bool,
+    timeout: float,
+    cwd: str | Path | None,
+    text: dict[str, Any],
+    env: dict[str, str] | None = None,
+    input: str | None = None,
+) -> "subprocess.CompletedProcess[str]":
+    """The process-tree runner behind ``run_shell`` and ``run_argv_tree``."""
     import subprocess
 
     extra: dict[str, Any] = (
@@ -112,39 +181,41 @@ def run_shell(
     restore = _exit_on_termination_signals()
     try:
         with subprocess.Popen(
-            cmd,
-            shell=True,
+            args,
+            shell=shell,
             cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE if input is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            **text,
             **extra,
         ) as proc:
             try:
-                stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = proc.communicate(input=input, timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                _kill_process_tree(proc.pid)
+                kill_tree(proc.pid)
                 proc.kill()
                 try:
-                    # Drain the pipes so the shell can be reaped; a descendant
+                    # Drain the pipes so the child can be reaped; a descendant
                     # that detached from the tree must not hang the caller here.
                     proc.communicate(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
                 raise exc
             except BaseException:
-                # Ctrl-C, a termination signal (see above) or any other error:
-                # the command must not outlive the call, as with ``run``.
-                _kill_process_tree(proc.pid)
+                # Ctrl-C, a termination signal (see run_shell) or any other
+                # error: the command must not outlive the call, as with ``run``.
+                kill_tree(proc.pid)
                 proc.kill()
                 raise
-            return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
     finally:
         restore()
 
 
 def _exit_on_termination_signals() -> "Callable[[], None]":
-    """While run_shell's command runs, make SIGTERM and SIGHUP raise SystemExit.
+    """While a ``_run_tree`` command runs, make SIGTERM and SIGHUP raise SystemExit.
 
     Only a signal whose handler is the default (end the process at once) is
     changed, and only in the main thread on POSIX; a handler the caller set
@@ -174,8 +245,15 @@ def _exit_on_termination_signals() -> "Callable[[], None]":
     return restore
 
 
-def _kill_process_tree(pid: int) -> None:
-    """Kill ``pid`` and every process it started (run_shell's cleanup path)."""
+def kill_tree(pid: int) -> None:
+    """Kill ``pid`` and every process it started.
+
+    POSIX: ``pid`` must lead its own process group, i.e. it was started with
+    ``start_new_session=True`` (so pgid == pid); the whole group gets SIGKILL.
+    Windows: ``taskkill /F /T``. A process already gone is not an error. Used
+    by ``run_shell``/``run_argv_tree`` and by asyncio callers that spawn
+    themselves (parallel_ab's runner).
+    """
     import subprocess
 
     if sys.platform == "win32":
@@ -184,10 +262,27 @@ def _kill_process_tree(pid: int) -> None:
         import signal
 
         try:
-            # start_new_session made the shell a group leader: pgid == pid.
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
+
+
+def path_in_project(file_path: str) -> bool:
+    """Whether ``file_path`` lies under ``project_root()``, symlinks resolved.
+
+    A relative path is read from the project root, not the hook's CWD. Hooks
+    that run project tooling for an edited file (tests, prettier) check this
+    first, so an edit outside the project never runs that other tree's
+    Makefile, npm script or ``node_modules/.bin``.
+    """
+    root = project_root()
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -470,15 +565,17 @@ def is_superclaude_inner_hook(hook: dict) -> bool:
     with ours on `--force` and on uninstall.
     """
     cmd = hook.get("command", "")
+    comment = hook.get("_comment", "")
+    # A command or comment that is not a string is no hook superclaude wrote.
+    if not isinstance(cmd, str) or not isinstance(comment, str):
+        return False
     if any(marker in cmd for marker in SUPERCLAUDE_HOOK_MARKERS):
         return True
     if CONSOLE_HOOK_RE.search(cmd) or is_legacy_hook_command(cmd):
         return True
     if cmd.strip() in UNMARKED_SC_HOOK_COMMANDS:
         return True
-    return any(
-        marker in hook.get("_comment", "") for marker in SUPERCLAUDE_HOOK_MARKERS
-    )
+    return any(marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS)
 
 
 def is_superclaude_hook(hook_entry: dict) -> bool:
@@ -493,10 +590,14 @@ def is_superclaude_hook(hook_entry: dict) -> bool:
         superclaude marker, or a `_comment` carries the `[superclaude]` tag
     """
     comment = hook_entry.get("_comment", "")
-    if any(marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS):
+    if isinstance(comment, str) and any(
+        marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS
+    ):
         return True
-
-    return any(is_superclaude_inner_hook(h) for h in hook_entry.get("hooks", []))
+    hooks = hook_entry.get("hooks", [])
+    if not isinstance(hooks, list):
+        return False
+    return any(isinstance(h, dict) and is_superclaude_inner_hook(h) for h in hooks)
 
 
 def _has_superclaude_hooks(settings_file: Path) -> bool:
@@ -758,7 +859,7 @@ def prune_fallback_ledger(
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):  # bad JSON or bytes that are not UTF-8
         return False
     if not isinstance(data, dict):
         return False

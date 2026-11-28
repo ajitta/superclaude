@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from superclaude.utils import detect_refusal
+from superclaude.utils import detect_refusal, kill_tree
 
 from .observation import (
     Observation,
@@ -50,16 +50,29 @@ Spawner = Callable[[list[str], int], Awaitable[SpawnResult]]
 
 
 async def _default_spawn(cmd: list[str], timeout_s: int) -> SpawnResult:
+    # Own session on POSIX, so kill_tree can end claude's whole tree (its
+    # tools and MCP servers) and not claude alone.
+    extra: dict = {} if sys.platform == "win32" else {"start_new_session": True}
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        **extra,
     )
     try:
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+    except BaseException:
+        # Timeout, cancellation (the orchestrator cancelling a run, Ctrl-C) or
+        # any other error: the tree must not outlive the run.
+        kill_tree(proc.pid)
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.shield(proc.wait())
+        except BaseException:
+            pass
         raise
     return SpawnResult(
         stdout=stdout or b"",
