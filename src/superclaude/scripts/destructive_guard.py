@@ -287,6 +287,9 @@ def _find_paren_close(s: str, start: int) -> int:
                 i = _after_line(s, _heredoc_body_end(s, i, delim, strip_tabs))
             pending.clear()
             continue
+        if s.startswith("<<<", i):  # a here-string, not a heredoc at `<<`
+            i += 3
+            continue
         if c == "<":
             here = _heredoc_start(s, i)
             if here is not None:

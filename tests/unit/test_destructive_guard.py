@@ -145,6 +145,11 @@ VERDICTS = [
     ("sh -s <<< 'rm -rf ~'", "deny"),
     ('bash <<<"git push -f origin main"', "deny"),
     ("python3 <<< 'import os; os.system(\"rm -rf /\")'", "deny"),
+    # A here-string inside $(...) is read the same way.
+    ("$(bash <<< 'rm -rf /')", "deny"),
+    ("echo $(bash <<< 'rm -rf /')", "deny"),
+    ("x=$(bash<<<'rm -rf /')", "deny"),
+    ("r=$(python3 <<< 'print(1)'); bash <<< 'rm -rf ~'", "deny"),
     ("(( a <<b ))\nrm -rf /", "deny"),  # shift in an arithmetic command
     ("(( x = a<<b )) && ls\nrm -rf /", "deny"),
     ("echo $(( a <<b ))\nrm -rf /", "deny"),
@@ -192,6 +197,8 @@ VERDICTS = [
     ("cat <<'EOF'\n$(rm -rf /)\nEOF", "allow"),  # quoted delimiter: no expansion
     ("cat <<< 'rm -rf /'", "allow"),
     ("grep x <<< 'rm -rf /'", "allow"),
+    ("x=$(cat <<< 'rm -rf /')", "allow"),
+    ("r=$(python3 <<< 'print(1)')", "allow"),
     (
         "git commit -m \"$(cat <<'EOF'\nfix: don't let rm -rf / or"
         ' git push --force origin main through\nEOF\n)"',
