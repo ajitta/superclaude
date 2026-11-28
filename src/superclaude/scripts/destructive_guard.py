@@ -315,6 +315,22 @@ def _find_backtick_close(s: str, start: int) -> int:
     return -1
 
 
+def _arith_close(s: str, start: int) -> int:
+    """Index of the ``))`` closing a ``((`` whose body starts at ``start``.
+
+    Without one, the rest of the text counts as the arithmetic body.
+    """
+    depth = 0
+    for k in range(start, len(s)):
+        if s[k] == "(":
+            depth += 1
+        elif s[k] == ")":
+            if depth == 0:
+                return k + 1 if s.startswith("))", k) else k
+            depth -= 1
+    return len(s)
+
+
 def _split(
     s: str, depth: int = 0, bodies: list[str] | None = None
 ) -> list[list[str]] | None:
@@ -375,9 +391,13 @@ def _split(
         return True
 
     pending: list[tuple[str, bool, bool]] = []  # heredocs opened on this line
+    # Inside an arithmetic command `(( ... ))`, `<<` is a shift, never a heredoc.
+    arith_end = -1
 
     while i < n:
         c = s[i]
+        if c == "(" and s.startswith("((", i) and not in_word and i >= arith_end:
+            arith_end = _arith_close(s, i + 2)
         if c in " \t\r":
             end_word()
             i += 1
@@ -395,7 +415,7 @@ def _split(
         elif c in "\n;&|()":
             end_segment()
             i += 1
-        elif c == "<" and (here := _heredoc_start(s, i)) is not None:
+        elif c == "<" and i > arith_end and (here := _heredoc_start(s, i)) is not None:
             end_word()
             pending.append(here[:3])
             i = here[3]
@@ -573,10 +593,16 @@ def _push_verdict(args: list[str]) -> Verdict:
                 mirror = True
             elif name in _PUSH_VALUE_OPTS and "=" not in a:
                 j += 1
-        elif a == "-o":
-            j += 1
-        elif "f" in a[1:]:
-            force = True
+        else:
+            # A short-option cluster; `-o` takes the rest of the cluster, or the
+            # next word, as its push option value.
+            for k, ch in enumerate(a[1:], start=1):
+                if ch == "o":
+                    if k == len(a) - 1:
+                        j += 1
+                    break
+                if ch == "f":
+                    force = True
         j += 1
 
     refspecs = positional[1:]

@@ -58,6 +58,8 @@ VERDICTS = [
     ("git push --force origin main", "deny"),
     ("git push -f origin master", "deny"),
     ("git push origin +main", "deny"),
+    ("git push -fo ci.skip origin main", "deny"),
+    ("git push -ufoci.skip origin main", "deny"),
     ("git push origin +refs/heads/main", "deny"),
     ("git push origin main --force", "deny"),
     ("git push -uf origin main", "deny"),
@@ -101,6 +103,9 @@ VERDICTS = [
     ("echo $((1<<2))\nrm -rf /", "deny"),
     ("bash <<EOF\nrm -rf /\nEOF", "deny"),  # heredoc is the shell's script
     ("cat <<'EOF' | sh\nrm -rf /\nEOF", "deny"),
+    ("(( a <<b ))\nrm -rf /", "deny"),  # shift in an arithmetic command
+    ("(( x = a<<b )) && ls\nrm -rf /", "deny"),
+    ("echo $(( a <<b ))\nrm -rf /", "deny"),
     # --- ask: force push with no branch named
     ("git push --force", "ask"),
     ("git push -f origin", "ask"),
@@ -136,6 +141,11 @@ VERDICTS = [
     ("echo $((1<<2)); ls", "allow"),
     ("git push origin main", "allow"),
     ("git push --force-with-lease origin main", "allow"),
+    ("git push -oci.fast origin main", "allow"),  # -o takes the rest as value
+    ("git push -uoforce origin main", "allow"),
+    ("git push -o force origin main", "allow"),
+    ("git push --push-option force origin main", "allow"),
+    ("(( a <<b ))\nls", "allow"),
     ("ls -la", "allow"),
     ("", "allow"),
 ]
