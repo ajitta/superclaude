@@ -54,7 +54,7 @@
   - Cache: cached/replayed results (Workflow resume-from-cache) may cite stale state and must be re-validated against the current repo before acting ([R15 Verification] gates resume).
   - Fan-out: every `parallel()` governed by these rules must `log()` dropped/null thunks before `filter(Boolean)` — silent filtering makes the main loop synthesize from a silently-incomplete set, a [R15 Verification] 'claimed done on partial evidence' risk.
   - Pipeline-Default: chain dependent stages with `pipeline()` (no barrier, stages stream); reserve `parallel()` (full barrier — every thunk finishes before continuing) for genuinely independent streams that must rejoin.
-  - Write-Return: document- or code-producing fan-out returns its artifact and the main loop performs every Write/Edit, so the main loop is the single writer of each output file and sees every change before it lands; approval checkpoints (e.g. a change touching >3 files/modules/services) fire in the main loop because subagents cannot pause for the user.
+  - Write-Return: document- or code-producing fan-out returns its artifact and the main loop performs every Write/Edit, so it is the single writer of each output file and sees every change before it lands; approval checkpoints (e.g. a change touching >3 files/modules/services) fire in the main loop because subagents cannot pause for the user.
   </workflow_delegation>
 
   <agent_routing note="Single-trigger only — compound requests route via <sub_agent_decision>">

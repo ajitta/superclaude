@@ -26,11 +26,11 @@ description: Execute complex tasks as a tracked Epic → Story → Task hierarch
   </flags>
 
   <task_cleanup>
-    <description>Task cleanup in the task list: TaskUpdate delete or a rewritten TodoWrite list when the session has that tool, else the items dropped from the checklist</description>
+    <description>Task cleanup in the task list: TaskUpdate delete or a rewritten TodoWrite list when the session has that tool, else the items dropped from the checklist. With only a checklist, cleanup works on the checklist in this conversation; with no task list at all, it reports there is nothing to clean</description>
     <cleanable_states>
       - completed: finished tasks; deleted.
       - cancelled: user-cancelled tasks; deleted.
-      - stale: pending with no progress since an earlier session; listed, and deleted only after the user confirms.
+      - stale: pending with no progress since an earlier session, which applies only when a task tool keeps tasks from an earlier session; listed, and deleted only after the user confirms.
       - blocked: listed with the unresolved dependency; never deleted automatically.
     </cleanable_states>
     <usage>

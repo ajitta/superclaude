@@ -786,11 +786,13 @@ def test_shipped_text_does_not_require_task_tools():
 
 # T-2: workflow agents read, write and run commands (workflows "Behavior and
 # limits"); the rule the four places keep is the single writer.
-_SINGLE_WRITER = "the main loop is the single writer"
+_SINGLE_WRITER = re.compile(
+    r"the main loop [^.;]*, so it is the single writer of each output file"
+)
 
 
 def test_no_subprocess_writes_discarded_claim():
-    texts = {p.name: _read(p) for p in _SRC.rglob("*.md")}
+    texts = {str(p.relative_to(_ROOT)): _read(p) for p in _SRC.rglob("*.md")}
     texts["README.md"] = _read(_README)
     stale = [name for name, text in texts.items() if "writes discarded" in text]
     stale += [
@@ -805,7 +807,12 @@ def test_no_subprocess_writes_discarded_claim():
         "commands/plan.md",
         "commands/implement.md",
     ):
-        assert _SINGLE_WRITER in _read(_SRC / rel), rel
+        assert _SINGLE_WRITER.search(_read(_SRC / rel)), rel
+    # The single writer is the main loop, not the checkpoint runner.
+    implement = _read(_SRC / "commands" / "implement.md")
+    assert "the main loop applies the edits and runs the >3-file checkpoint" in (
+        implement
+    )
 
 
 # T-3: the roadmap example passes the spec review gate roadmap's Analyze
@@ -857,9 +864,52 @@ def _through_spec_texts() -> dict[str, str]:
 def test_through_run_handles_spec_review_findings(where):
     text = _through_spec_texts()[where]
     assert "--through" in text, where
-    missing = [a for a in _THROUGH_SPEC_ANCHORS if a not in text]
+    anchors = _THROUGH_SPEC_ANCHORS + _THROUGH_SPEC_VERBS[where]
+    missing = [a for a in anchors if a not in text]
     assert not missing, f"{where} lost {missing}"
     assert not _SOFTENER.search(text), where
+
+
+# The verb each place uses for the fix round and the stop.
+_THROUGH_SPEC_VERBS = {
+    "intent Run": [
+        "spec review findings → fix the Critical",
+        "Stop and report instead",
+    ],
+    "review Spec gate": ["fix the Critical", "stops the run"],
+    "gates brainstorm -> review": ["fixes the Critical", "stops the run"],
+}
+
+
+def test_review_bounds_allow_the_through_fix_round():
+    """review's <never> names the Spec gate's edits and, in a --through run,
+    its one fix round on the spec, so the bound does not refuse that round."""
+    body = _read(_SRC / "commands" / "review.md")
+    never = re.search(r"<never>(.*?)</never>", body, re.S)
+    assert never
+    text = never.group(1)
+    assert "the exceptions are the Spec gate step's log entry and status update" in (
+        text
+    )
+    assert "in a `/sc:intent --through` run its one fix round on the spec" in text
+    assert "the one exception is" not in text
+    assert not _SOFTENER.search(text)
+
+
+def test_task_cleanup_states_the_checklist_case():
+    """With only a checklist nothing persists across sessions: cleanup works
+    on this conversation's checklist, stale needs a task tool, and no list
+    means nothing to clean."""
+    body = _read(_SRC / "commands" / "task.md")
+    cleanup = re.search(r"<task_cleanup>(.*?)</task_cleanup>", body, re.S)
+    assert cleanup
+    text = cleanup.group(1)
+    for anchor in (
+        "cleanup works on the checklist in this conversation",
+        "only when a task tool keeps tasks from an earlier session",
+        "reports there is nothing to clean",
+    ):
+        assert anchor in text, anchor
 
 
 def test_through_report_lists_open_spec_findings():

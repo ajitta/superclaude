@@ -69,7 +69,7 @@ description: Review a work product (code, plan, design, spec) for quality, corre
 
   <bounds>
     <does>work-product review (code/plan/design/spec), quality analysis, security scan, spec+quality review plus a staleness check on always-loaded docs.</does>
-    <never>auto-merge, auto-approve, or modify the artifact without explicit permission; the one exception is the user-approved log entry and status update in the Spec gate step.</never>
+    <never>auto-merge, auto-approve, or modify the artifact without explicit permission; the exceptions are the Spec gate step's log entry and status update, and in a `/sc:intent --through` run its one fix round on the spec.</never>
     <fallback>No spec: weight the review toward the artifact quality dimension.</fallback>
   </bounds>
 
