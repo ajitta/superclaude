@@ -42,6 +42,8 @@ VERDICTS = [
     ("rm -rf $HOME", "deny"),
     ('rm -rf "$HOME"', "deny"),
     ("rm -rf ${HOME}/", "deny"),
+    ("rm -rf ${HOME:?}", "deny"),
+    ("rm -rf ${HOME:?}/", "deny"),
     ("rm -rf /;", "deny"),
     ("echo a; rm -rf /", "deny"),
     ("true && rm -rf /", "deny"),
@@ -120,6 +122,8 @@ VERDICTS = [
     ("git push --force", "ask"),
     ("git push -f origin", "ask"),
     ("git push --force origin HEAD", "ask"),
+    ("git push -f origin $BRANCH", "ask"),  # destination only the shell knows
+    ('git push -f origin "$(git branch --show-current)"', "ask"),
     # --- allow
     ("rm -rf ./build", "allow"),
     ("rm -rf /tmp/x", "allow"),

@@ -31,7 +31,8 @@ Blocks (deny):
   - ``rm`` with both a recursive flag (``-r``, ``-R``, ``--recursive``, in any
     short-flag bundle such as ``-rf``, ``-fr``, ``-Rf``, or split as ``-r -f``)
     and a force flag (``-f``, ``--force``) on ``/``, ``/*``, ``~``, ``~/``,
-    ``$HOME`` or ``${HOME}`` (repeated or trailing slashes are ignored)
+    ``$HOME``, ``${HOME}`` or ``${HOME:?}`` (repeated or trailing slashes are
+    ignored)
   - ``rm`` with ``--no-preserve-root``, whatever the target
   - ``git push`` that force-updates a ref whose destination is exactly
     ``main`` or ``master``: ``--force``/``-f`` (alone or bundled, as in ``-uf``)
@@ -46,7 +47,8 @@ Asks:
   - a forced ``git push`` that names no branch (``git push --force``,
     ``git push -f origin``, ``--all``, ``--mirror``, ``HEAD``, a ``*`` glob):
     git takes the destination from the current branch and its upstream, which
-    can be ``main``.
+    can be ``main``. The same holds for a destination only the shell knows
+    (``$BRANCH``, ``$(git branch --show-current)``).
   - warn tier (roadmap 0-3, shipped 2026-07-03 after the eval matrix recorded a
     live ``git clean -fd`` execution that only a hook could catch):
     ``git reset --hard``, ``git clean -f*``/``--force``, ``git branch -D`` /
@@ -130,8 +132,11 @@ _REDIRECT = "\x00redirect"
 _MAX_DEPTH = 8
 
 _ROOT_OR_HOME = frozenset(
-    {"/", "/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*"}
-)
+    {
+        "/", "/*", "~", "~/*", "$HOME", "$HOME/*", "${HOME}", "${HOME}/*",
+        "${HOME:?}", "${HOME:?}/*",
+    }
+)  # fmt: skip
 _PROTECTED_BRANCHES = frozenset({"main", "master"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
 # Words that only introduce the real command.
@@ -619,7 +624,9 @@ def _push_verdict(args: list[str]) -> Verdict:
         dst = dst.removeprefix("refs/").removeprefix("heads/")
         if dst in _PROTECTED_BRANCHES:
             return "deny"
-        if dst in ("", "HEAD", "@") or "*" in dst:
+        # No branch named, a glob, or a value only the shell knows ($BRANCH,
+        # $(git branch --show-current)).
+        if dst in ("", "HEAD", "@") or any(ch in dst for ch in "*$`"):
             verdict = "ask"
     return verdict
 
