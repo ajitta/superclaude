@@ -220,6 +220,16 @@ class TestFallbackLedgerPruning:
 
         assert set(json.loads(path.read_text(encoding="utf-8"))["live"]) == {"tavily"}
 
+    def test_undecodable_ledger_is_left_alone(self, tmp_path, monkeypatch):
+        """A ledger that is not UTF-8 is skipped, not a traceback in context_reset."""
+        from superclaude.utils import prune_fallback_ledger
+
+        path = self._ledger(tmp_path, monkeypatch, {})
+        path.write_bytes(b'{"live": "\xff\xfe"}')
+
+        assert prune_fallback_ledger(session_id="live") is False
+        assert path.read_bytes() == b'{"live": "\xff\xfe"}'
+
     def test_emptied_session_is_removed(self, tmp_path, monkeypatch):
         from superclaude.utils import prune_fallback_ledger
 

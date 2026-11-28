@@ -623,8 +623,7 @@ def get_loaded_contexts() -> set:
 
     Fails open: a cache that cannot be read (a directory in its place, a
     permission error, bytes that are not UTF-8) reads as empty, so the prompt
-    is injected without dedup rather than not at all. Every other hook already
-    fails open; this one exited 1 with nothing printed.
+    is injected without dedup rather than not at all.
     """
     path = cache_file()
     try:

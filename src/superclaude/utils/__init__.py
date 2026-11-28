@@ -853,7 +853,7 @@ def prune_fallback_ledger(
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):  # bad JSON or bytes that are not UTF-8
         return False
     if not isinstance(data, dict):
         return False
