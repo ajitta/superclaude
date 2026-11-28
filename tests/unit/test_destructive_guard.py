@@ -66,6 +66,9 @@ VERDICTS = [
     ("git push --force origin feature:main", "deny"),
     ("git -C repo push -f origin master", "deny"),
     ("git push origin feature +master", "deny"),
+    ("git push -f origin heads/main", "deny"),  # git resolves heads/ and refs/heads/
+    ("git push -f origin HEAD:heads/master", "deny"),
+    ("git push -f origin refs/heads/main", "deny"),
     # --- deny: only launcher stripping or the find -exec branch reaches these
     ("sudo git push -f origin main", "deny"),
     ("timeout 5 git push --force origin master", "deny"),

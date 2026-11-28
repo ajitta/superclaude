@@ -37,7 +37,7 @@ Blocks (deny):
     ``main`` or ``master``: ``--force``/``-f`` (alone or bundled, as in ``-uf``)
     with a refspec landing there, or a ``+refspec`` landing there. The
     destination is the part after ``:`` (the whole refspec when there is no
-    ``:``), with ``+`` and ``refs/heads/`` removed — so
+    ``:``), with ``+``, ``refs/`` and ``heads/`` removed — so
     ``git push -f origin feature/main-fix`` and
     ``git push --force origin master:release`` are allowed.
     ``--force-with-lease`` is not ``--force`` and is allowed.
@@ -615,7 +615,8 @@ def _push_verdict(args: list[str]) -> Verdict:
             continue
         spec = ref[1:] if plus else ref
         dst = spec.split(":", 1)[1] if ":" in spec else spec
-        dst = dst.removeprefix("refs/heads/")
+        # git resolves `heads/main` and `refs/heads/main` to the branch too.
+        dst = dst.removeprefix("refs/").removeprefix("heads/")
         if dst in _PROTECTED_BRANCHES:
             return "deny"
         if dst in ("", "HEAD", "@") or "*" in dst:
