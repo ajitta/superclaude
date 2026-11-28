@@ -230,3 +230,4 @@ revised: 2026-11-29
   - N-1 (a4f16416): 이름을 모르는 실행기 뒤의 `git` 단어도 `rm`처럼 그 명령의 시작으로 판정한다(`_safety_net`). 실행기 목록은 늘리지 않았다.
   - N-2 (a5a84ff1): `<<<` 다음 단어는 heredoc 본문과 같이 `bodies`로 가고 `_HEREDOC` 표지가 붙어 `_heredoc_is_script`가 판정한다.
   - m-B (ff6f3271): `bash -o pipefail -c rm -rf /` 등 3행(allow)이 값 옵션 건너뛰기 두 분기를 각각 고정한다. m-C (3d04da47), m-D (8e2f7b1e), m-E (f246dcdd), m-A (5db01fd7). m-F는 남김.
+  - 재리뷰 Important (a40a251e): `_find_paren_close`가 `<<<`를 heredoc으로 읽지 않고 건너뛴다. `$(bash <<< 'rm -rf /')` 등 4행 deny, `$(cat <<< …)`·`$(python3 <<< 'print(1)')` allow.
