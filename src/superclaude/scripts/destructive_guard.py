@@ -20,7 +20,8 @@ rest of their words as a command (``sudo``, ``env``, ``xargs``, ``nice``,
 are stripped first, ``find ... -exec CMD ... ;`` judges ``CMD`` and
 ``git rebase --exec CMD`` judges ``CMD``. For any other command that is not a
 printing or searching one (``echo``, ``grep``, ``cat``, ``git``, ...), an
-``rm`` word later on the line is judged as an rm command, and each argument
+``rm`` or ``git`` word later on the line is judged as the start of an rm or
+git command (``uv run git push -f origin main``), and each argument
 holding whitespace or ``;&|`` is judged as a command line of its own (the value
 of ``--opt=value``), because that command may run it through a shell
 (``ssh host 'rm -rf /'``, ``su -c``, ``docker exec c sh -c``, ``python3 -c``).
@@ -194,7 +195,7 @@ _WRAPPERS: dict[str, tuple[frozenset, int]] = {
     ),
 }
 # Commands that print, search or read their arguments rather than run them.
-# The rm safety net (``_segment_verdict``) never fires inside these.
+# The rm/git safety net (``_safety_net``) never fires inside these.
 _PASSIVE = frozenset(
     {
         "echo", "printf", "print", "grep", "egrep", "fgrep", "rg", "ag", "ack",
@@ -702,12 +703,23 @@ def _find_exec_commands(args: list[str]) -> list[list[str]]:
     return commands
 
 
-def _rm_safety_net(args: list[str]) -> Verdict:
-    """Judge ``rm`` handed to a launcher this module does not know by name."""
+def _safety_net(args: list[str], depth: int) -> Verdict:
+    """Judge ``rm`` or ``git`` handed to a launcher this module does not know.
+
+    ``uv run``, ``docker exec c`` or ``kubectl exec pod --`` run the rest of
+    their words as a command, so each ``rm`` or ``git`` word there is judged
+    as the start of that command.
+    """
+    verdict: Verdict = "allow"
     for k, a in enumerate(args):
-        if a.rsplit("/", 1)[-1] == "rm" and _rm_verdict(args[k + 1 :]) == "deny":
-            return "deny"
-    return "allow"
+        base = a.rsplit("/", 1)[-1]
+        if base == "rm":
+            verdict = _max(verdict, _rm_verdict(args[k + 1 :]))
+        elif base == "git":
+            verdict = _max(verdict, _git_verdict(args[k + 1 :], depth))
+        if verdict == "deny":
+            break
+    return verdict
 
 
 def _max(a: Verdict, b: Verdict) -> Verdict:
@@ -765,7 +777,7 @@ def _words_verdict(words: list[str], depth: int) -> Verdict:
         return verdict
     if name in _PASSIVE:
         return "allow"
-    return _max(_rm_safety_net(args), _args_as_text(launcher + command, depth))
+    return _max(_safety_net(args, depth), _args_as_text(launcher + command, depth))
 
 
 def _reads_script_from_stdin(words: list[str]) -> bool:

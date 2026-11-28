@@ -126,6 +126,11 @@ VERDICTS = [
     ("env --unset=FOO rm -rf /", "deny"),
     ("time -p rm -rf /", "deny"),
     ("parallel rm -rf / ::: x", "deny"),  # unknown launcher: safety net
+    # --- deny: git behind a launcher this module does not know (safety net)
+    ("uv run git push -f origin main", "deny"),
+    ("docker exec c git push -f origin main", "deny"),
+    ("kubectl exec pod -- git push -f origin main", "deny"),
+    ("poetry run git push --force origin master", "deny"),
     # --- heredocs: the body is data, but substitutions in it still run
     ("cat <<EOF\n$(rm -rf /)\nEOF", "deny"),
     ("cat <<EOF\nhi\nEOF\nrm -rf /", "deny"),
@@ -188,6 +193,9 @@ VERDICTS = [
     ("git push -o force origin main", "allow"),
     ("git push --push-option force origin main", "allow"),
     ("(( a <<b ))\nls", "allow"),
+    ("uv run git push origin main", "allow"),
+    ("uv run git status", "allow"),
+    ("docker run img git log", "allow"),
     ("ls -la", "allow"),
     ("", "allow"),
 ]
