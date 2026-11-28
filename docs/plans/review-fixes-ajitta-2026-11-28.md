@@ -177,7 +177,7 @@ revised: 2026-11-28
   - `test_readme_versions_all_match_pyproject`: 배지와 Current Stable Version 각각 필수 매칭, 값 동일. 부분 문자열(`4.34.40`) 불가.
 - [ ] **Step 2: 실패 확인**, 그리고 mutation 확인 계획: 구현 후 다섯 가드 줄을 하나씩 지워 `test_release_guard_blocks`가 빨개지는지 스크립트로 확인하고 결과를 리포트에 적는다(파일은 `git checkout HEAD -- Makefile`로 복구).
 - [ ] **Step 3: 구현** `ci`는 `SHA ?=` 기본값 origin/master. release는 `$(MAKE)` 대신 기존 주석대로 plain `make ci SHA=$$SHA`. ci 후 `git fetch -q origin master` + 비교.
-- [ ] **Step 4: dev 도구 상한** `uv.lock`의 현재 ruff·mypy minor로 `ruff>=0.16,<0.17` 형식, `uv lock`, `uv lock --check`.
+- [ ] **Step 4: dev 도구 상한** `uv.lock`의 현재 ruff·mypy minor로 `ruff>=0.17,<0.18`, `mypy>=2.4,<2.5` 형식, `uv lock`, `uv lock --check`.
 - [ ] **Step 5: 통과 확인** 새 테스트 + `tests/unit/test_release_recipe.py` + `test_version_consistency.py`
 - [ ] **Step 6: CHANGELOG + 커밋** `fix(release): ci checks the SHA release ships; guard tests; README version check; pin dev tool minors`
 

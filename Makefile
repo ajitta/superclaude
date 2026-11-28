@@ -102,7 +102,8 @@ clean: ## Clean build artifacts
 # CI does not run on push: master is not a release channel (stable is the default branch).
 # SHA (empty = origin/master after the fetch) is the commit that must be green; release passes
 # the HEAD it ships. A dispatch tests master HEAD, so a SHA that is not origin/master is refused.
-SHA ?=
+# Plain `=`, not `?=`: only `make ci SHA=...` sets it; a SHA in the environment is ignored.
+SHA =
 ci: ## Run the Tests workflow on origin/master (or SHA=<commit>) and wait (CI does not run on push)
 	@set -e; \
 	git fetch -q origin master; ORIGIN=$$(git rev-parse origin/master); SHA='$(SHA)'; SHA=$${SHA:-$$ORIGIN}; \

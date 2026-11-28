@@ -70,6 +70,7 @@ Ruling: `intent.md` Run 단계에 spec review findings를 branch review findings
 
 **R-1. 검증한 SHA와 릴리스하는 SHA가 다를 수 있다.** `Makefile:121-124` release는 `SHA=HEAD`를 확인한 뒤 `make ci`를 부르고, ci(`:105`)는 fetch 후 origin/master를 새로 읽는다.
 Ruling: release가 `make ci SHA=$SHA`로 넘기고, ci는 `SHA ?=`로 받는다. ci가 끝난 뒤 release는 origin/master가 여전히 `$SHA`인지 다시 확인하고 아니면 멈춘다.
+구현은 `?=`가 아니라 일반 대입(`SHA =`)을 쓴다. 그래서 환경 변수 `SHA`가 `make ci`가 확인할 커밋을 바꾸지 못하고, 명령줄 `make ci SHA=...`만 바꾼다.
 
 **R-2. 릴리스 가드에 테스트가 없다.** `Makefile:122-131`의 `make ci`, HEAD==origin/master, core 게이트, command 게이트, master 브랜치 검사를 각각 지워도 274개가 녹색(리뷰어 mutation 5종).
 Ruling: stub `git`/`gh`/`make`를 PATH 앞에 둔 채 release 레시피를 실행하는 테스트로, 각 가드 조건이 실패하면 `gh release create`와 stable push 전에 멈추는지 확인한다. 다섯 가드를 하나씩 지운 mutation이 빨갛게 되는지 보인다.
@@ -86,8 +87,8 @@ Ruling: `FOUND_COUNT=$((FOUND_COUNT+1))`, 백업 실패 시 그 항목 삭제를
 **R-6. 루트 `install.sh`가 새 clone에서 반드시 실패한다.** `:204` `.venv` 없이 `uv pip install -e`, `:170` 옛 `~/.cargo/bin`, `:476-478` 없는 문서 3개, `:466` 헤더와 모순, `:243` 따옴표 없는 `eval`. README와 테스트 어디도 참조하지 않는다.
 Ruling: 삭제한다. 공개 설치 경로는 README의 `uv tool install`/`pipx`다. CHANGELOG에 삭제를 적고, 저장소에서 `install.sh`를 가리키는 글이 남았는지 grep으로 확인한다.
 
-**R-7. dev 도구 버전이 고정되지 않는다.** `pyproject.toml:43-47` `ruff>=0.1.0`, `mypy>=1.0`; CI(`test.yml:46,81`)는 `uv pip install --system`이라 lock을 읽지 않는다. lock은 ruff 0.16.10, 로컬은 0.16.9.
-Ruling: AGENTS.md의 "never uv sync" 규칙을 바꾸지 않는 쪽으로, dev extras에 현재 lock의 minor 상한(`ruff>=0.16,<0.17`, mypy 같은 방식)을 둔다. `uv lock`으로 lock을 갱신하고 `uv lock --check`를 확인한다.
+**R-7. dev 도구 버전이 고정되지 않는다.** `pyproject.toml:43-47` `ruff>=0.1.0`, `mypy>=1.0`; CI(`test.yml:46,81`)는 `uv pip install --system`이라 lock을 읽지 않는다. 리뷰 시점 lock은 ruff 0.16.10, 로컬은 0.16.9였고, 고정할 때 lock은 ruff 0.17.6 / mypy 2.4.1이었다. `uv.lock`은 gitignore 대상(`.gitignore:163`)이라 커밋되는 것은 pyproject의 상한뿐이다.
+Ruling: AGENTS.md의 "never uv sync" 규칙을 바꾸지 않는 쪽으로, dev extras에 현재 lock의 minor 상한(`ruff>=0.17,<0.18`, `mypy>=2.4,<2.5`)을 둔다. `uv lock`으로 lock을 갱신하고 `uv lock --check`를 확인한다.
 
 ## Minor (이번 범위 밖, 기록만)
 

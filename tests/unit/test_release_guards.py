@@ -95,7 +95,9 @@ _PASSING = {
 _CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-11-28\n\n### Fixed\n\n- a fix\n"
 
 
-def _make(tmp_path: Path, *targets: str, canary_ok: str = "", **changes):
+def _make(
+    tmp_path: Path, *targets: str, canary_ok: str = "", env_sha: str = "", **changes
+):
     assert REAL_MAKE is not None
     stubs = tmp_path / "stubs"
     stubs.mkdir()
@@ -117,6 +119,8 @@ def _make(tmp_path: Path, *targets: str, canary_ok: str = "", **changes):
     }
     if canary_ok:
         env["CANARY_OK"] = canary_ok
+    if env_sha:
+        env["SHA"] = env_sha
     proc = subprocess.run(
         [REAL_MAKE, "--no-print-directory", "-f", str(MAKEFILE), *targets],
         cwd=work,
@@ -224,3 +228,13 @@ def test_ci_refuses_to_dispatch_for_a_sha_that_is_not_origin_master(tmp_path):
     assert proc.returncode != 0
     assert not [c for c in calls if c[:3] == ["gh", "workflow", "run"]], calls
     assert "unscripted" not in proc.stderr, proc.stderr
+
+
+def test_ci_ignores_an_exported_sha(tmp_path):
+    """Only `make ci SHA=...` names the commit; a SHA left in the environment
+    must not make a plain `make ci` report an old green commit."""
+    proc, calls = _make(
+        tmp_path, "ci", env_sha=HEAD, origin=[OTHER], green=[HEAD, OTHER]
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [c[4] for c in calls if c[:3] == ["gh", "run", "list"]] == [OTHER]
