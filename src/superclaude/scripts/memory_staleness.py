@@ -18,7 +18,12 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from superclaude.utils import claude_projects_dir_name, project_root, user_claude_dir
+from superclaude.utils import (
+    claude_projects_dir_name,
+    force_utf8_stdio,
+    project_root,
+    user_claude_dir,
+)
 
 DEFAULT_THRESHOLD_DAYS = 90
 ENV_THRESHOLD = "SUPERCLAUDE_MEMORY_STALE_DAYS"
@@ -109,4 +114,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     raise SystemExit(main())

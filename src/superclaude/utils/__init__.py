@@ -32,6 +32,32 @@ if TYPE_CHECKING:
 # reason.
 
 
+def force_utf8_stdio() -> None:
+    """Make stdin, stdout and stderr UTF-8, replacing what does not decode.
+
+    Claude Code writes a hook's stdin as UTF-8 and reads its stdout as UTF-8.
+    Python on Windows encodes pipes with the ANSI code page instead (cp949 on a
+    Korean install, cp1252 on a Western one), so without this a Korean prompt
+    failed to decode — ``read_hook_stdin`` returned "" and nothing was injected
+    — and a mode file holding an em dash failed to encode, exiting 1 with a
+    traceback. Every hook entry calls this before reading or printing:
+    ``hook_dispatch.run_hook`` for ``superclaude hook <name>``, and each script's
+    ``__main__`` block for ``python <script>.py``.
+
+    ``errors="replace"`` rather than strict: a hook must never fail on its own
+    I/O. A stream with no ``reconfigure`` (pytest's capture, ``None`` under
+    pythonw) is left as it is, and one that refuses is ignored.
+    """
+    for name in ("stdin", "stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+        except (OSError, ValueError, AttributeError):
+            continue
+
+
 def read_hook_stdin() -> str:
     """Raw text Claude Code piped to a hook; "" on a tty or an unreadable stdin."""
     try:

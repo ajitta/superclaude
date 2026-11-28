@@ -38,6 +38,7 @@ from superclaude.utils import (
     DEFAULT_CONTEXT_MAX_TOKENS,
     claude_base,
     context_cache_file,
+    force_utf8_stdio,
     int_env,
     project_root,
     read_hook_stdin,
@@ -617,14 +618,28 @@ def strip_unresolved_commands(prompt: str, unresolved: set[str]) -> str:
 
 
 def get_loaded_contexts() -> set:
-    """Read the contexts already injected into this session."""
-    if cache_file().exists():
-        return set(cache_file().read_text().strip().split("\n"))
-    return set()
+    """Read the contexts already injected into this session.
+
+    Fails open: a cache that cannot be read (a directory in its place, a
+    permission error, bytes that are not UTF-8) reads as empty, so the prompt
+    is injected without dedup rather than not at all. Every other hook already
+    fails open; this one exited 1 with nothing printed.
+    """
+    path = cache_file()
+    try:
+        if not path.exists():
+            return set()
+        return set(path.read_text(encoding="utf-8").strip().split("\n"))
+    except (OSError, UnicodeDecodeError):
+        return set()
 
 
 def mark_as_loaded(contexts: str | list[str]) -> None:
-    """Mark context(s) as loaded in session cache. Accepts single or batch."""
+    """Mark context(s) as loaded in session cache. Accepts single or batch.
+
+    Best effort, like the read: a cache that cannot be written costs the next
+    prompt's dedup, not this prompt's injection.
+    """
     loaded = get_loaded_contexts()
     if isinstance(contexts, str):
         loaded.add(contexts)
@@ -634,8 +649,11 @@ def mark_as_loaded(contexts: str | list[str]) -> None:
     # the developer's real home during pytest collection, before any fixture had
     # redirected HOME.
     path = cache_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(loaded))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(loaded), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def estimate_tokens(content: str) -> int:
@@ -1244,5 +1262,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

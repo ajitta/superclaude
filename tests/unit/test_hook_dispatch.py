@@ -288,3 +288,144 @@ class TestClickRegistration:
         result = CliRunner().invoke(cli, ["hook", "no_such_hook"])
 
         assert result.exit_code == 1
+
+
+# A Korean prompt plus an emoji, the way Claude Code pipes it: UTF-8 bytes.
+_NON_ASCII_PROMPT = "--brainstorm 한글 테스트 🚀"
+_SCRIPTS = PKG / "scripts"
+
+
+def _run_on_cp949_console(entry: str, tmp_path: Path, prompt: str):
+    """Run context_loader with stdio set to cp949, Python's pipe encoding on a
+    Korean Windows console (the ANSI code page), and return the result.
+
+    ``entry`` is ``dispatch`` (``superclaude hook context_loader``, the form
+    hooks.json registers) or ``direct`` (``python context_loader.py``).
+    """
+    project = tmp_path / "proj"
+    (project / ".claude" / "superclaude").mkdir(parents=True)
+    env = dict(
+        os.environ,
+        PYTHONIOENCODING="cp949",
+        CLAUDE_PROJECT_DIR=str(project),
+        SUPERCLAUDE_PATH=str(PKG),
+    )
+    env.pop("PYTHONUTF8", None)
+    if entry == "dispatch":
+        argv = [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "sys.argv = ['superclaude', 'hook', 'context_loader']\n"
+            "from superclaude.cli.entry import main\n"
+            "raise SystemExit(main())\n",
+        ]
+    else:
+        argv = [sys.executable, str(_SCRIPTS / "context_loader.py")]
+    payload = {"prompt": prompt, "session_id": "cp949-session", "cwd": str(project)}
+    return subprocess.run(
+        argv,
+        input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        env=env,
+        timeout=60,
+    )
+
+
+class TestNonUtf8Console:
+    """Hook stdio is UTF-8 whatever the console code page (H-1).
+
+    Python on Windows encodes pipes with the ANSI code page (cp949 on a Korean
+    install, cp1252 on a Western one). Claude Code writes the hook's stdin as
+    UTF-8 and reads its stdout as UTF-8, so without a reconfigure a Korean
+    prompt failed to decode (read_hook_stdin returned "" and nothing was
+    injected) and a mode file holding an em dash failed to encode (exit 1,
+    traceback). ``PYTHONIOENCODING=cp949`` reproduces that code page here.
+    """
+
+    @pytest.mark.parametrize("entry", ["dispatch", "direct"])
+    def test_hook_survives_cp949_console(self, entry, tmp_path):
+        result = _run_on_cp949_console(entry, tmp_path, _NON_ASCII_PROMPT)
+
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        assert b"Traceback" not in result.stderr
+        out = result.stdout.decode("utf-8")  # strict: the bytes must be UTF-8
+        assert '<context-inject file="modes/MODE_Brainstorming.md"' in out, out
+        # The mode file carries characters cp949 cannot encode (em dash).
+        assert "\u2014" in out
+
+    @pytest.mark.parametrize("entry", ["dispatch", "direct"])
+    def test_non_cp949_output_survives_an_ascii_prompt(self, entry, tmp_path):
+        """--tavily prints the fallback hint, which opens with U+2139 — an
+        encode failure even when the prompt itself is ASCII."""
+        result = _run_on_cp949_console(entry, tmp_path, "check this --tavily")
+
+        assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+        out = result.stdout.decode("utf-8")
+        assert "\u2139" in out, out
+        assert 'src="mcp/MCP_Tavily.md"' in out
+
+
+class TestForceUtf8Stdio:
+    def test_reconfigures_all_three_streams(self, monkeypatch):
+        import io
+
+        from superclaude.utils import force_utf8_stdio
+
+        streams = {
+            name: io.TextIOWrapper(io.BytesIO(), encoding="cp949")
+            for name in ("stdin", "stdout", "stderr")
+        }
+        for name, stream in streams.items():
+            monkeypatch.setattr(sys, name, stream)
+
+        force_utf8_stdio()
+
+        for name, stream in streams.items():
+            assert stream.encoding == "utf-8", name
+            assert stream.errors == "replace", name
+
+    def test_a_stream_without_reconfigure_is_left_alone(self, monkeypatch):
+        """pytest capture, a None stream under pythonw, a caller's own object."""
+        from superclaude.utils import force_utf8_stdio
+
+        class Plain:
+            def write(self, text):
+                return len(text)
+
+        monkeypatch.setattr(sys, "stdout", Plain())
+        monkeypatch.setattr(sys, "stdin", None)
+
+        force_utf8_stdio()  # must not raise
+
+    def test_a_reconfigure_that_raises_is_swallowed(self, monkeypatch):
+        from superclaude.utils import force_utf8_stdio
+
+        class Refuses:
+            def reconfigure(self, **kwargs):
+                raise ValueError("I/O operation on closed file")
+
+        monkeypatch.setattr(sys, "stderr", Refuses())
+
+        force_utf8_stdio()  # must not raise
+
+    def test_every_script_reconfigures_when_run_directly(self):
+        """``python <script>.py`` bypasses hook_dispatch, so each script's own
+        ``__main__`` block must call force_utf8_stdio before main()."""
+        import ast
+
+        from superclaude.cli.hook_dispatch import HOOKS
+
+        missing = []
+        for name in HOOKS:
+            tree = ast.parse((_SCRIPTS / f"{name}.py").read_text(encoding="utf-8"))
+            guard = [
+                node
+                for node in tree.body
+                if isinstance(node, ast.If) and "__main__" in ast.unparse(node.test)
+            ]
+            assert guard, f"{name}.py has no __main__ block"
+            body = [ast.unparse(stmt) for stmt in guard[0].body]
+            if not body or body[0] != "force_utf8_stdio()":
+                missing.append(name)
+        assert missing == [], f"no force_utf8_stdio() first in __main__: {missing}"

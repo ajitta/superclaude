@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from superclaude.utils import project_root, read_hook_input
+from superclaude.utils import force_utf8_stdio, project_root, read_hook_input
 
 PRETTIER_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 
@@ -64,5 +64,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from superclaude.utils import read_hook_input, run_shell
+from superclaude.utils import force_utf8_stdio, read_hook_input, run_shell
 
 # Below the hook's `timeout` in hooks.json (120 s): Claude Code's timer starts
 # with the hook, before this one, so an equal value lets Claude Code cut the
@@ -259,5 +259,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

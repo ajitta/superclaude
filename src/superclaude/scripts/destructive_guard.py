@@ -48,7 +48,7 @@ import json
 import os
 import re
 
-from superclaude.utils import read_hook_input
+from superclaude.utils import force_utf8_stdio, read_hook_input
 
 # rm patterns mirror the original hooks.json shell regex verbatim.
 # Force-push pattern (widened 2026-07-02): lookaheads accept the force flag
@@ -130,4 +130,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()

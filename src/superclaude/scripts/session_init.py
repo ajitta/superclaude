@@ -18,6 +18,7 @@ from superclaude.utils import (
     atomic_write_json,
     claude_base,
     detect_scope,
+    force_utf8_stdio,
     hook_state_dir,
     project_key,
 )
@@ -215,5 +216,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()
     sys.exit(0)

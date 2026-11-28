@@ -91,6 +91,12 @@ def run_hook(argv: list[str]) -> int:
         return 1
 
     module_name, forwards_argv = spec
+    # Before the script reads stdin or prints anything: Claude Code speaks
+    # UTF-8, a Windows console pipe does not (force_utf8_stdio's docstring).
+    # superclaude.utils is stdlib-only and every script imports it anyway.
+    from superclaude.utils import force_utf8_stdio
+
+    force_utf8_stdio()
     module = importlib.import_module(module_name)
     if forwards_argv:
         rc = module.main(rest, prog=f"superclaude hook {name}")

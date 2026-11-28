@@ -28,6 +28,7 @@ from pathlib import Path
 
 from superclaude.utils import (
     atomic_write_json,
+    force_utf8_stdio,
     hook_state_dir,
     project_key,
     read_hook_input,
@@ -176,4 +177,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()

@@ -1335,6 +1335,76 @@ class TestCacheRecordsOnlyDeliveredContexts:
         assert '<context-inject file="core/rules/RULES_QUALITY.md"' not in repeat
 
 
+class TestFailsOpenOnStateErrors:
+    """Broken hook state costs the dedup, never the injection (H-4).
+
+    Every other hook fails open; context_loader used to exit 1 with a
+    traceback and print nothing when its cache path was a directory or the MCP
+    fallback ledger held JSON of the wrong shape.
+    """
+
+    PROMPT = "analyze this --tavily"
+
+    @staticmethod
+    def _project(tmp_path: Path) -> Path:
+        (tmp_path / ".claude" / "superclaude").mkdir(parents=True, exist_ok=True)
+        return tmp_path
+
+    @staticmethod
+    def _state(project: Path) -> Path:
+        state = project / ".claude" / ".superclaude_hooks"
+        state.mkdir(parents=True, exist_ok=True)
+        return state
+
+    def _cache_path(self, project: Path, session: str) -> Path:
+        import os
+
+        from superclaude.utils import project_key
+
+        os.environ["CLAUDE_PROJECT_DIR"] = str(project)
+        try:
+            key = project_key()
+        finally:
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        return self._state(project) / f"claude_context_{key}_{session}.txt"
+
+    @pytest.mark.parametrize("ledger", ["[]", '"text"', "3", '{"s": []}'])
+    def test_context_loader_fails_open_on_state_errors_ledger(self, tmp_path, ledger):
+        project = self._project(tmp_path)
+        (self._state(project) / "mcp_fallbacks.json").write_text(
+            ledger, encoding="utf-8"
+        )
+
+        out = run_loader(self.PROMPT, project, session_id="s")
+
+        assert 'src="mcp/MCP_Tavily.md"' in out, out
+
+    def test_context_loader_fails_open_on_state_errors_cache_dir(self, tmp_path):
+        project = self._project(tmp_path)
+        self._cache_path(project, "s").mkdir(parents=True)
+
+        out = run_loader(self.PROMPT, project, session_id="s")
+
+        assert 'src="mcp/MCP_Tavily.md"' in out, out
+
+    def test_context_loader_fails_open_on_undecodable_cache(self, tmp_path):
+        project = self._project(tmp_path)
+        self._cache_path(project, "s").write_bytes(b"\xff\xfe\x80 not utf-8")
+
+        out = run_loader(self.PROMPT, project, session_id="s")
+
+        assert 'src="mcp/MCP_Tavily.md"' in out, out
+
+    def test_state_dir_that_is_a_file_still_injects(self, tmp_path):
+        """mkdir of the cache's parent fails; the write is skipped, not fatal."""
+        project = self._project(tmp_path)
+        (project / ".claude" / ".superclaude_hooks").write_text("x", encoding="utf-8")
+
+        out = run_loader(self.PROMPT, project, session_id="s")
+
+        assert 'src="mcp/MCP_Tavily.md"' in out, out
+
+
 class TestQuotedTriggersInjectNothing:
     """A flag or keyword inside code, a quote or an external runner's command
     line is mentioned, not used. ``scannable_prompt`` already blanks those

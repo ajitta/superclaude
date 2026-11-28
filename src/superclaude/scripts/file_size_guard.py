@@ -19,7 +19,7 @@ import json
 import os
 from pathlib import Path
 
-from superclaude.utils import read_hook_input
+from superclaude.utils import force_utf8_stdio, read_hook_input
 
 # 30KB — proactive token conservation threshold
 SIZE_THRESHOLD = 30_000
@@ -113,4 +113,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     main()

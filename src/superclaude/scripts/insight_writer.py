@@ -42,6 +42,7 @@ from pathlib import Path
 
 from superclaude.utils import (
     claude_projects_dir_name,
+    force_utf8_stdio,
     hook_state_dir,
     project_key,
     project_root,
@@ -894,4 +895,5 @@ def main(argv: list[str] | None = None, prog: str = "insight_writer") -> int:
 
 
 if __name__ == "__main__":
+    force_utf8_stdio()
     sys.exit(main())
