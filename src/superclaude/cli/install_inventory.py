@@ -356,9 +356,10 @@ def uninstall_all(
             users_files = [p for p in entries if p not in to_remove]
             prefix = "[DRY-RUN] Would keep" if dry_run else "ℹ️  Kept"
             kept_lines = [
-                f"{prefix} {len(users_files)} file(s) in {commands_sc_dir} not "
-                "shipped by SuperClaude (yours to keep or delete):",
-                *(f"   {p}" for p in users_files),
+                f"{prefix} {len(users_files)} file(s) or folder(s) in "
+                f"{commands_sc_dir} not shipped by SuperClaude (yours to keep "
+                "or delete):",
+                *(f"   {p}/" if p.is_dir() else f"   {p}" for p in users_files),
             ]
             if not to_remove and users_files:
                 # Nothing of ours left: a repeat uninstall has nothing to do here.

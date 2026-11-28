@@ -1080,6 +1080,18 @@ class TestUninstallKeepsTheUsersCommands:
         assert str(sc_dir / "mine.md") in message
         assert str(sc_dir / "notes.txt") in message
 
+    def test_kept_folder_is_marked_as_a_folder(self, tmp_path):
+        sc_dir = self._install_with(tmp_path, ["mine.md"])
+        (sc_dir / "sub").mkdir()
+
+        success, message = uninstall_all(base_path=tmp_path, scope="project")
+
+        assert success is True, message
+        assert "Kept 2 file(s) or folder(s)" in message
+        lines = message.splitlines()
+        assert f"   {sc_dir / 'sub'}/" in lines
+        assert f"   {sc_dir / 'mine.md'}" in lines
+
     def test_shipped_and_retired_files_go_and_the_empty_dir_with_them(self, tmp_path):
         sc_dir = self._install_with(tmp_path, _retired_command_names())
 
