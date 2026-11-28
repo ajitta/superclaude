@@ -226,3 +226,7 @@ revised: 2026-11-29
   - m-1, m-2 (6a0ba587), m-4 (40410eb0), m-5: 위 Deviations 줄의 작업 이름을 "Task 8"로. m-3, m-6은 남김.
   - P-1 (5ed2714b): `--through` spec 규칙은 review.md Spec gate에만 두고 intent Run은 그곳을 가리킨다. Step 2의 `test_through_run_handles_spec_review_findings`는 `test_through_spec_findings_rule_lives_in_the_spec_gate`로 바뀌었다.
   - P-2 (613628fb), P-3 (7d79cb40), P-4 (b125a56b).
+- 두 번째 독립 검증(`docs/analysis/review-fixes-verify2-ajitta-2026-11-29.md`) 반영:
+  - N-1 (a4f16416): 이름을 모르는 실행기 뒤의 `git` 단어도 `rm`처럼 그 명령의 시작으로 판정한다(`_safety_net`). 실행기 목록은 늘리지 않았다.
+  - N-2 (a5a84ff1): `<<<` 다음 단어는 heredoc 본문과 같이 `bodies`로 가고 `_HEREDOC` 표지가 붙어 `_heredoc_is_script`가 판정한다.
+  - m-B (ff6f3271): `bash -o pipefail -c rm -rf /` 등 3행(allow)이 값 옵션 건너뛰기 두 분기를 각각 고정한다. m-C (3d04da47), m-D (8e2f7b1e), m-E (f246dcdd), m-A (5db01fd7). m-F는 남김.
