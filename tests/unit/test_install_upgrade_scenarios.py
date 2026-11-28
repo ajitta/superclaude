@@ -313,7 +313,7 @@ def test_shipped_names_history_lists_every_current_name() -> None:
     history = json.loads(
         (FIXTURES / "shipped_names_history.json").read_text(encoding="utf-8")
     )
-    for kind in ("agents", "output-styles", "skills"):
+    for kind in ("agents", "output-styles", "skills", "commands"):
         recorded = {row["name"] for row in history["names"][kind] if row["shipped_now"]}
         assert recorded == shipped_names(kind), kind
 
@@ -1306,6 +1306,11 @@ def test_q10_every_retired_name_is_on_a_retired_list() -> None:
     assert retired_names("agents") <= set(install_paths.RETIRED_AGENT_FILES), REGENERATE
     assert retired_names("output-styles") == set(), REGENERATE
     assert retired_names("skills") <= set(install_paths.LEGACY_SKILL_NAMES), REGENERATE
+    # Equal, not a subset: install removes every listed command name, so a name
+    # no release shipped would delete a file the user made in commands/sc (C-4).
+    assert retired_names("commands") == set(install_paths.RETIRED_COMMAND_FILES), (
+        REGENERATE
+    )
 
 
 @pytest.mark.parametrize(

@@ -13,9 +13,11 @@ is stale (an agent, output style, skill or hook was added or removed). A
 shallow clone is refused: it would drop the oldest names silently.
 
 Collected:
-  - every ``.md`` name under ``src/superclaude/agents/`` and
-    ``output-styles/`` and every directory under ``src/superclaude/skills/``,
+  - every ``.md`` name under ``src/superclaude/agents/``, ``output-styles/``
+    and ``commands/`` and every directory under ``src/superclaude/skills/``,
     with the first and last revision that had it, plus the working tree's;
+    command names also from the directories the commands lived in before
+    (``EARLIER_DIRS``), which installed into the same ``commands/sc/``;
   - for each agent and skill not shipped now, the sha256 of every revision of
     the agent file or SKILL.md (line endings normalised to LF), which install
     and uninstall compare before they remove a file or directory under that
@@ -47,6 +49,17 @@ DIRS = {
     "agents": "src/superclaude/agents",
     "output-styles": "src/superclaude/output-styles",
     "skills": "src/superclaude/skills",
+    "commands": "src/superclaude/commands",
+}
+# Earlier source directories of a kind. Their releases installed into the same
+# target directory, so their names count as shipped too.
+EARLIER_DIRS = {
+    "commands": (
+        "SuperClaude/Commands",
+        "Framework/Commands",
+        "superclaude/commands",
+        "plugins/superclaude/commands",
+    ),
 }
 HOOK_FILES = (
     "src/superclaude/hooks/hooks.json",
@@ -131,16 +144,18 @@ def current_names(kind: str) -> list:
 
 def collect_names(rev: str) -> dict:
     names: dict = {kind: {} for kind in DIRS}
-    for kind, path in DIRS.items():
-        for commit in touching(rev, path):
-            if not exists(commit, path):
-                continue
-            for entry in git("ls-tree", "--name-only", f"{commit}:{path}").split():
-                if not is_shipped_entry(kind, entry):
+    for kind, current in DIRS.items():
+        for path in (*EARLIER_DIRS.get(kind, ()), current):
+            for commit in touching(rev, path):
+                if not exists(commit, path):
                     continue
-                if kind == "skills" and not is_tree(commit, f"{path}/{entry}"):
-                    continue
-                names[kind].setdefault(entry, [commit, commit])[1] = commit
+                listing = git("ls-tree", "--name-only", f"{commit}:{path}")
+                for entry in listing.split():
+                    if not is_shipped_entry(kind, entry):
+                        continue
+                    if kind == "skills" and not is_tree(commit, f"{path}/{entry}"):
+                        continue
+                    names[kind].setdefault(entry, [commit, commit])[1] = commit
         for name in current_names(kind):
             names[kind].setdefault(name, ["worktree", "worktree"])
     return names

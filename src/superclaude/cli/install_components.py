@@ -31,6 +31,7 @@ from .install_paths import (
     console_script_problems,
     find_legacy_skills,
     find_unshipped,
+    find_unshipped_commands,
     get_base_path,
     kept_skill_files_notice,
     probe_console_script,
@@ -705,6 +706,13 @@ def install_all(
         except OSError as e:
             total_failed += 1
             messages.append(f"❌ Unshipped file cleanup: {e}")
+    users_commands = find_unshipped_commands(base_path)
+    if users_commands:
+        messages.append(
+            f"ℹ️  Kept {len(users_commands)} file(s) in commands/sc not shipped by "
+            "SuperClaude (yours to keep or delete):"
+        )
+        messages.extend(f"   {p}" for p in users_commands)
 
     # Install each component
     for component, (_, _, description) in COMPONENTS.items():

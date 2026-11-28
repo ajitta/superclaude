@@ -591,7 +591,8 @@ def verify_drift_cmd(scope: str | None, verbose: bool):
     Coverage: component .md files (incl. core/rules/), every file of the
     shipped templates and skills, and CLAUDE_SC.md. In agents/,
     output-styles/ and skills/ your own files are not checked; only names
-    superclaude shipped are.
+    superclaude shipped are. A file in commands/sc that superclaude never
+    shipped is listed as yours, not drift; update keeps it.
     Not checked: the merged hooks.json.
 
     Examples:
@@ -650,6 +651,11 @@ def verify_drift_cmd(scope: str | None, verbose: bool):
     sc = result["claude_sc_md"]
     sc_icon = "✅" if sc == OK else "⚠️"
     click.echo(f"   {sc_icon} CLAUDE_SC.md: {sc}")
+
+    if result["not_shipped"]:
+        click.echo("\nℹ️  Yours, not shipped by SuperClaude (not drift):")
+        for path in result["not_shipped"]:
+            click.echo(f"   {path}")
 
     # Summary
     click.echo()

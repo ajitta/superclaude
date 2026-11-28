@@ -713,23 +713,47 @@ RETIRED_AGENT_DIGESTS = {
 }
 RETIRED_AGENT_FILES = tuple(RETIRED_AGENT_DIGESTS)
 
+# Command files a release shipped into commands/sc and this one does not, from
+# the full history (tests/fixtures/shipped_names_history.json; a test holds the
+# two equal). Install removes these names whatever they hold; any other .md
+# there that the source does not ship is the user's and stays.
+RETIRED_COMMAND_FILES = (
+    "prompt.md",
+    "sc.md",
+    "socratic-clean-code.md",
+    "socratic-patterns.md",
+    "socratic.md",
+    "spawn.md",
+    "workflow.md",
+)
+
 
 def find_unshipped(base_path: Path) -> list:
     """Installed files and directories this release no longer ships.
 
     Installing copies and deletes nothing, so an upgrade left a removed command
     running beside its successor (/sc:spawn, /sc:prompt) and the doc of a removed
-    MCP server on disk. Only superclaude writes commands/sc and superclaude/ (uninstall
-    removes both whole), so there anything the source does not ship is stale. In
-    the shared directories only a retired agent holding superclaude's text is;
-    legacy skills have their own helper. Non-.md files and superclaude/scripts/
-    are never returned: a legacy hook registration may still run the script copies.
+    MCP server on disk. Only superclaude writes superclaude/ (uninstall removes
+    it whole), so there anything the source does not ship is stale. In
+    commands/sc only a name a release shipped is (RETIRED_COMMAND_FILES): a .md
+    no release shipped is one the user made, and stays (find_unshipped_commands
+    names it). In the shared directories only a retired agent holding
+    superclaude's text is; legacy skills have their own helper. Non-.md files
+    and superclaude/scripts/ are never returned: a legacy hook registration may
+    still run the script copies.
     """
     found: List[Path] = []
     for component in COMPONENTS:
         if component in SHARED_TARGET_COMPONENTS:
             continue
         target_dir = _get_target_dir(component, base_path)
+        if component == "commands":
+            found.extend(
+                target_dir / name
+                for name in RETIRED_COMMAND_FILES
+                if (target_dir / name).is_file()
+            )
+            continue
         if component in DIRECTORY_COMPONENTS:
             found.extend(
                 target_dir / name
@@ -744,6 +768,17 @@ def find_unshipped(base_path: Path) -> list:
                 target / name for name in sorted(md_names(target) - md_names(source))
             )
     return found + find_retired_agents(base_path)
+
+
+def find_unshipped_commands(base_path: Path) -> list:
+    """The .md files in commands/sc that no release of superclaude shipped.
+
+    They are the user's: install and update keep them and name them, and
+    verify-drift does not count them as drift.
+    """
+    target_dir = _get_target_dir("commands", base_path)
+    ours = shipped_names("commands") | set(RETIRED_COMMAND_FILES)
+    return [target_dir / name for name in sorted(md_names(target_dir) - ours)]
 
 
 def find_retired_agents(base_path: Path) -> list:

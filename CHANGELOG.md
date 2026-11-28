@@ -8,6 +8,10 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 ## [Unreleased]
 
+### Changed
+
+- `superclaude install` and `update` no longer delete files in `commands/sc/` that SuperClaude never shipped. Such a file is yours: install keeps it and lists its path as "not shipped by SuperClaude", and `verify-drift` lists it apart instead of counting it as extra drift that `update` would clear. A command a release shipped and this one does not (`spawn.md`, `workflow.md`, `prompt.md`, `sc.md` and the upstream-era `socratic*.md`) is still removed. This reverses the 4.27.1 behaviour, which removed any `.md` file there the source did not ship, on the premise that only SuperClaude writes `commands/sc/`. `superclaude/` is unchanged: anything there the source does not ship is still removed. `uninstall` still removes `commands/sc/` whole, your files with it.
+
 ### Fixed
 
 - `superclaude install --scope local` (or `project`) in a subdirectory of a git repository writes its exclude block into the repository's `.git/info/exclude`, with patterns under the subdirectory's path (`pkg/.claude/...`). It used to print "Not a git repository (skipping exclude setup)" and succeed, so git saw every installed file as untracked, and `superclaude doctor` called the install healthy; doctor now fails when the block is missing. Outside any repository the message reads "No enclosing git repository".
