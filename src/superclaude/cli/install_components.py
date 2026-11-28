@@ -43,6 +43,7 @@ from .install_settings import (
     CLAUDE_SC_IMPORT,
     _load_settings,
     _split_entry,
+    _unwritable_settings,
     check_claude_md_import,
     input_problems,
     merge_hooks_to_settings,
@@ -73,6 +74,22 @@ def preflight_inputs(base_path: Path, scope: str, settings: bool = True) -> str 
             "read or write them safely.",
             *(f"   - {problem}" for problem in problems),
         ]
+    )
+
+
+def settings_refusal(base_path: Path, scope: str) -> str | None:
+    """Refusal text when the scope's settings file cannot be read or edited, or None.
+
+    ``update`` and ``uninstall`` call this before they read the settings files
+    to tell project from local scope, so a malformed file gets the same
+    refusal ``preflight_inputs`` gives it.
+    """
+    problem = _unwritable_settings(base_path / settings_filename(scope))
+    if problem is None:
+        return None
+    return (
+        "❌ Nothing was changed: superclaude edits this file and cannot read "
+        f"or write it safely.\n   - {problem}"
     )
 
 

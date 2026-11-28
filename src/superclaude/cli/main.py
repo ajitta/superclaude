@@ -327,6 +327,7 @@ def uninstall(
     keep_mcp = not remove_mcp
     from superclaude.utils import detect_scope
 
+    from .install_components import settings_refusal
     from .install_inventory import uninstall_all
     from .install_paths import found_installs_lines, get_base_path, has_install
 
@@ -338,6 +339,10 @@ def uninstall(
     # as `update` does; a dry run refuses too, since the real run would.
     found = scope
     if scope != "user" and has_install(base_path):
+        refusal = None if keep_settings else settings_refusal(base_path, scope)
+        if refusal:
+            click.echo(refusal)
+            sys.exit(1)
         found = detect_scope(base_path.parent)
     if found != scope:
         click.echo(
@@ -447,7 +452,7 @@ def update(scope: str):
     """
     from superclaude.utils import detect_scope
 
-    from .install_components import install_all
+    from .install_components import install_all, settings_refusal
     from .install_paths import (
         found_installs_lines,
         get_base_path,
@@ -465,6 +470,10 @@ def update(scope: str):
     # install created a local one on top of it.
     found = scope
     if scope != "user" and has_install(base_path):
+        refusal = settings_refusal(base_path, scope)
+        if refusal:
+            click.echo(refusal)
+            sys.exit(1)
         found = detect_scope(base_path.parent)
     if found != scope:
         click.echo(

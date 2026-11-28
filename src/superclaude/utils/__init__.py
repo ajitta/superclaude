@@ -565,15 +565,17 @@ def is_superclaude_inner_hook(hook: dict) -> bool:
     with ours on `--force` and on uninstall.
     """
     cmd = hook.get("command", "")
+    comment = hook.get("_comment", "")
+    # A command or comment that is not a string is no hook superclaude wrote.
+    if not isinstance(cmd, str) or not isinstance(comment, str):
+        return False
     if any(marker in cmd for marker in SUPERCLAUDE_HOOK_MARKERS):
         return True
     if CONSOLE_HOOK_RE.search(cmd) or is_legacy_hook_command(cmd):
         return True
     if cmd.strip() in UNMARKED_SC_HOOK_COMMANDS:
         return True
-    return any(
-        marker in hook.get("_comment", "") for marker in SUPERCLAUDE_HOOK_MARKERS
-    )
+    return any(marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS)
 
 
 def is_superclaude_hook(hook_entry: dict) -> bool:
@@ -588,10 +590,14 @@ def is_superclaude_hook(hook_entry: dict) -> bool:
         superclaude marker, or a `_comment` carries the `[superclaude]` tag
     """
     comment = hook_entry.get("_comment", "")
-    if any(marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS):
+    if isinstance(comment, str) and any(
+        marker in comment for marker in SUPERCLAUDE_HOOK_MARKERS
+    ):
         return True
-
-    return any(is_superclaude_inner_hook(h) for h in hook_entry.get("hooks", []))
+    hooks = hook_entry.get("hooks", [])
+    if not isinstance(hooks, list):
+        return False
+    return any(isinstance(h, dict) and is_superclaude_inner_hook(h) for h in hooks)
 
 
 def _has_superclaude_hooks(settings_file: Path) -> bool:

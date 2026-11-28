@@ -1496,18 +1496,35 @@ MALFORMED_HOOKS = [
 ]
 
 
-@pytest.mark.parametrize("command", ["install", "uninstall"])
+# A leaf of the wrong type inside an entry superclaude owns: the scope
+# detection that update and uninstall run reads these commands.
+MALFORMED_HOOKS += [
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "command": None}]}]},
+        "hooks.Stop[0].hooks[0].command",
+    ),
+    (
+        {"Stop": [{"hooks": [{**_HOOK, "command": ["x"]}]}]},
+        "hooks.Stop[0].hooks[0].command",
+    ),
+    ({"Stop": [{"hooks": {}}]}, "hooks.Stop[0].hooks"),
+]
+
+
+@pytest.mark.parametrize("scope", ["user", "project", "local"])
+@pytest.mark.parametrize("command", ["install", "update", "uninstall"])
 @pytest.mark.parametrize(
     ("hooks", "key"),
     MALFORMED_HOOKS,
     ids=[json.dumps(h) for h, _key in MALFORMED_HOOKS],
 )
 def test_malformed_hooks_shapes_are_refused_before_any_write(
-    tmp_path: Path, monkeypatch, command: str, hooks, key: str
+    tmp_path: Path, monkeypatch, command: str, scope: str, hooks, key: str
 ) -> None:
     from click.testing import CliRunner
 
     from superclaude.cli.main import main
+    from superclaude.utils import settings_filename
     from tests.unit.cli_helpers import all_output
     from tests.unit.test_install_upgrade_scenarios import (
         fresh_install,
@@ -1516,14 +1533,20 @@ def test_malformed_hooks_shapes_are_refused_before_any_write(
         snapshot,
     )
 
+    args = [command, "--scope", scope] + (["--yes"] if command == "uninstall" else [])
     if command == "install":
         home, project = sandbox(tmp_path, monkeypatch)
-        base = scope_base(home, project, "user")
-        args = ["install", "--scope", "user"]
+        base = scope_base(home, project, scope)
+        installed: dict = {}
     else:
-        _home, _project, base = fresh_install(tmp_path, monkeypatch, "user")
-        args = ["uninstall", "--scope", "user", "--yes"]
-    settings = base / "settings.json"
+        _home, _project, base = fresh_install(tmp_path, monkeypatch, scope)
+    settings = base / settings_filename(scope)
+    if command != "install":
+        installed = json.loads(settings.read_text(encoding="utf-8")).get("hooks", {})
+    if isinstance(hooks, dict):
+        # The malformed event first, then superclaude's own entries, so scope
+        # detection reaches the bad leaf before it finds a hook of ours.
+        hooks = {**hooks, **{k: v for k, v in installed.items() if k not in hooks}}
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(
         json.dumps({"model": "opus", "hooks": hooks}, indent=2) + "\n",
@@ -1539,6 +1562,64 @@ def test_malformed_hooks_shapes_are_refused_before_any_write(
     assert "Traceback" not in output, output
     assert str(settings) in output and f"{key} is " in output, output
     assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("command", ["update", "uninstall"])
+def test_unreadable_settings_is_named_before_the_scope_is_guessed(
+    tmp_path: Path, monkeypatch, command: str
+) -> None:
+    """A project install whose settings.json cannot be read, beside a
+    hand-written CLAUDE.local.md import: scope detection would call it a local
+    install, so the refusal must name the settings file instead."""
+    from click.testing import CliRunner
+
+    from superclaude.cli.main import main
+    from tests.unit.cli_helpers import all_output
+    from tests.unit.test_install_upgrade_scenarios import fresh_install, snapshot
+
+    _home, project, base = fresh_install(tmp_path, monkeypatch, "project")
+    settings = base / "settings.json"
+    settings.write_text('{"hooks": ', encoding="utf-8")
+    (project / "CLAUDE.local.md").write_text(
+        "@.claude/superclaude/CLAUDE_SC.md\n", encoding="utf-8"
+    )
+    before = snapshot(tmp_path)
+    args = [command, "--scope", "project"] + (
+        ["--yes"] if command == "uninstall" else []
+    )
+
+    result = CliRunner().invoke(main, args)
+
+    output = all_output(result)
+    assert result.exit_code == 1, output
+    assert f"{settings} is not valid JSON" in output, output
+    assert "local install" not in output, output
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        {"command": 5},
+        {"command": ["x"]},
+        {"command": None},
+        {"command": "echo hi", "_comment": 5},
+    ],
+)
+def test_inner_hook_with_non_string_leaf_is_not_ours(hook) -> None:
+    from superclaude.utils import is_superclaude_hook, is_superclaude_inner_hook
+
+    assert is_superclaude_inner_hook(hook) is False
+    assert is_superclaude_hook({"hooks": [hook]}) is False
+
+
+@pytest.mark.parametrize(
+    "entry", [{"hooks": "x"}, {"hooks": {}}, {"hooks": ["x"]}, {"_comment": 5}]
+)
+def test_hook_entry_with_wrong_shape_is_not_ours(entry) -> None:
+    from superclaude.utils import is_superclaude_hook
+
+    assert is_superclaude_hook(entry) is False
 
 
 def test_same_command_with_and_without_timeout_merges_without_error(tmp_path: Path):
