@@ -827,6 +827,7 @@ def test_through_spec_findings_rule_lives_in_the_spec_gate():
     clause = gate.group(0).partition("--through")[2]
     assert clause, "the Spec gate has no --through clause"
     for anchor in (
+        "the Critical and Important ones",
         "in one fix round",
         "`status: approved-for-plan` when no Critical finding remains",
         "stops the run",
@@ -837,7 +838,10 @@ def test_through_spec_findings_rule_lives_in_the_spec_gate():
     intent = _read(_SRC / "commands" / "intent.md")
     run = re.search(r"^\s*\d+\. Run \([^)]*\):.*$", intent, re.M)
     assert run, "intent.md has no Run step"
-    assert "spec review findings → /sc:review's Spec gate rule" in run.group(0)
+    assert (
+        "spec review findings → the /sc:review Spec gate step's --through rule"
+        in run.group(0)
+    )
 
 
 def test_review_bounds_allow_the_through_fix_round():
