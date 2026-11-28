@@ -167,8 +167,8 @@ uninstall-local: ## Uninstall from local scope (./.claude/, kept out of git via 
 	@echo "🗑️  Uninstalling superclaude from local scope (./.claude/, kept out of git via .git/info/exclude)..."
 	uv run superclaude uninstall --scope local
 
-# Remove legacy superclaude files from ~/.claude directory
-uninstall-legacy: ## Remove old superclaude files from ~/.claude
+# Remove legacy superclaude files from $CLAUDE_CONFIG_DIR (default ~/.claude)
+uninstall-legacy: ## Remove old superclaude files from $CLAUDE_CONFIG_DIR (default ~/.claude)
 	@echo "🧹 Cleaning up legacy superclaude files..."
 	@bash scripts/uninstall_legacy.sh
 	@echo ""
