@@ -976,7 +976,7 @@ class TestUnshippedFilesArePrunedOnUpgrade:
     def test_install_keeps_user_file_never_shipped_in_commands_sc(
         self, tmp_path, force
     ):
-        """C-4: a .md no release shipped is the user's; install keeps it and says so."""
+        """A .md no release shipped is the user's; install keeps it and says so."""
         mine = tmp_path / "commands" / "sc" / "mine.md"
         mine.parent.mkdir(parents=True)
         mine.write_text("my command\n", encoding="utf-8")

@@ -238,7 +238,7 @@ def test_main_ignores_unsupported_extensions(tmp_path, monkeypatch, capsys, ext)
 )
 def test_prettier_skips_cmd_with_metachars_on_windows(path, unsafe):
     # cmd.exe re-parses a .cmd shim's command line, so these characters in an
-    # argument can run another command (H-8). Not reproducible on Linux; the
+    # argument can run another command. Not reproducible on Linux; the
     # judgement is tested directly.
     assert hook._unsafe_for_cmd(path) is unsafe
 

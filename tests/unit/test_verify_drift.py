@@ -149,7 +149,7 @@ class TestDriftDetection:
         assert result["components"]["commands"]["files"]["spawn.md"] == EXTRA
 
     def test_users_own_command_is_not_drift(self, tmp_path):
-        """C-4: install keeps a commands/sc file no release shipped, so it is
+        """Install keeps a commands/sc file no release shipped, so it is
         listed as not superclaude's, not EXTRA that `update` would clear."""
         src_root, base_path = _setup_full(
             tmp_path,
@@ -208,7 +208,7 @@ class TestDriftDetection:
 def test_verify_drift_cli_does_not_send_the_users_command_to_update(
     tmp_path, monkeypatch
 ):
-    """C-4: `update` keeps a commands/sc file no release shipped, so verify-drift
+    """`update` keeps a commands/sc file no release shipped, so verify-drift
     names it as the user's and does not advise `update` for it."""
     from click.testing import CliRunner
 

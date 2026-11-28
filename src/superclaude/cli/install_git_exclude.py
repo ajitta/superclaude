@@ -265,8 +265,8 @@ def _resolve_git_exclude_file(project_root: Path) -> Optional[Tuple[Path, str]]:
     reads only the top level's exclude file, and its patterns are relative to
     the top level. ``--show-prefix`` names the root's path from there
     (``"pkg/"``; ``""`` at the top level), and the block's patterns carry it.
-    Until review C-1 a root without its own ``.git`` was called "not git", so
-    the install wrote no block and git saw every installed file as untracked.
+    A root without its own ``.git`` is therefore not "not git": with no block
+    there, git would see every installed file as untracked.
 
     Install is not a hot path, so the subprocess is affordable here;
     ``utils.main_worktree_root`` (called from hooks) keeps its plain file reads.

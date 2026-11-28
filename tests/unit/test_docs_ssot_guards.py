@@ -766,8 +766,8 @@ def test_readme_chains_end_at_a_workflow_gate():
         assert row.group(1).rstrip().endswith("`/sc:reflect`"), goal
 
 
-# ------------------------------------------------------- review 2026-11-28 --
-# T-1: TaskCreate/TaskUpdate/TaskList and TodoWrite are on by default only on
+# ------------------------------------------------- task tools, single writer --
+# TaskCreate/TaskUpdate/TaskList and TodoWrite are on by default only on
 # some models (tools-reference "Task tool availability"), so shipped text that
 # names one also names the `- [ ]` checklist that works without them.
 _TASK_TOOL = re.compile(r"\b(?:TaskCreate|TaskUpdate|TaskList|TaskGet|TodoWrite)\b")
@@ -784,7 +784,7 @@ def test_shipped_text_does_not_require_task_tools():
     assert "`- [ ]` checklist" in RETIRED_FLAGS["task-manage"]
 
 
-# T-2: workflow agents read, write and run commands (workflows "Behavior and
+# Workflow agents read, write and run commands (workflows "Behavior and
 # limits"); the rule the four places keep is the single writer.
 _SINGLE_WRITER = re.compile(
     r"the main loop [^.;]*, so it is the single writer of each output file"
@@ -815,7 +815,7 @@ def test_no_subprocess_writes_discarded_claim():
     )
 
 
-# T-3: the roadmap example passes the spec review gate roadmap's Analyze
+# The roadmap example passes the spec review gate roadmap's Analyze
 # step applies to a draft discovery spec.
 def test_roadmap_example_passes_spec_review_gate():
     body = _read(_SRC / "commands" / "roadmap.md")
@@ -830,7 +830,7 @@ def test_roadmap_example_passes_spec_review_gate():
     assert line.index("/sc:brainstorm") < line.index("/sc:review --scope spec")
 
 
-# T-4: one rule for spec review findings in a --through run, in the three
+# One rule for spec review findings in a --through run, in the three
 # places that state it.
 _THROUGH_SPEC_ANCHORS = [
     "spec review findings",

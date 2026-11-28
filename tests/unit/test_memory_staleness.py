@@ -190,7 +190,7 @@ def test_threshold_from_env(
 def test_memory_staleness_warning_reaches_context(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    """H-6: stderr from a hook that exits 0 reaches neither Claude nor the user.
+    """Stderr from a hook that exits 0 reaches neither Claude nor the user.
 
     The warning goes out as SessionStart JSON on stdout instead:
     ``hookSpecificOutput.additionalContext`` for Claude, ``systemMessage`` for

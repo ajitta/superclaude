@@ -262,7 +262,7 @@ def _hooks_shape_problem(hooks: object) -> Optional[str]:
     object whose ``hooks`` is an array of objects, and read some of their keys
     as strings or scalars (``_ENTRY_FIELDS``, ``_INNER_FIELDS``). Any other shape raised
     AttributeError or TypeError half-way: install after copying its content,
-    uninstall after deleting it (review v4.34.4, C-3). Names the first bad key
+    uninstall after deleting it. Names the first bad key
     as a path (``hooks.Stop[0].hooks``) so the user knows what to fix.
     """
 

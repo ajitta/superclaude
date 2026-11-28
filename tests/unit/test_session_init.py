@@ -191,7 +191,7 @@ class TestGetPrStatus:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stubs")
     def test_session_init_caches_gh_timeout(self, tmp_path: Path, monkeypatch):
-        """H-3: a gh that never answers is asked once, not on every start.
+        """A gh that never answers is asked once, not on every start.
 
         A timeout wrote no cache entry, so a hung ``gh`` cost the whole inner
         budget on every session start. The stubs log each call; ``exec`` makes

@@ -68,7 +68,7 @@ class TestResolveGitExcludeFile:
     def test_a_subdirectory_resolves_to_the_enclosing_repository(self, git_repo: Path):
         """A root inside a repository is that repository's: git reads only the
         top level's exclude file, so the block goes there, its patterns
-        prefixed with the root's path from the top level (review C-1)."""
+        prefixed with the root's path from the top level."""
         from superclaude.cli.install_git_exclude import _resolve_git_exclude_file
 
         sub = git_repo / "pkg" / "sub"
@@ -170,9 +170,9 @@ class TestResolveGitExcludeFile:
 
 
 class TestRepositorySubdirectoryInstall:
-    """Review C-1: a local install in a repository's subdirectory skipped the
-    exclude block ("Not a git repository") and doctor called it healthy, while
-    git at the top level saw every installed file as untracked."""
+    """A local install in a repository's subdirectory writes the exclude block
+    into the enclosing repository, and doctor fails when that block is missing:
+    without it git at the top level sees every installed file as untracked."""
 
     @staticmethod
     def _install_local(root: Path) -> Path:

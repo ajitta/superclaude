@@ -75,8 +75,7 @@ def _dirs_up_to_project_root(path: Path) -> list[Path]:
     first; [] when ``path`` is outside the project.
 
     A marker (pyproject.toml, package.json, Makefile) above the project root
-    belongs to another tree, so its scripts never run for this project's edits
-    (H-7).
+    belongs to another tree, so its scripts never run for this project's edits.
     """
     root = project_root().resolve()
     dirs: list[Path] = []
@@ -279,7 +278,7 @@ def main() -> None:
         if not isinstance(file_path, str) or not file_path:
             return
         # An edit outside the project must not run another tree's Makefile or
-        # npm script (H-7).
+        # npm script.
         if not path_in_project(file_path):
             return
         if not Path(file_path).is_absolute():

@@ -333,7 +333,7 @@ def _run_on_cp949_console(entry: str, tmp_path: Path, prompt: str):
 
 
 class TestNonUtf8Console:
-    """Hook stdio is UTF-8 whatever the console code page (H-1).
+    """Hook stdio is UTF-8 whatever the console code page.
 
     Python on Windows encodes pipes with the ANSI code page (cp949 on a Korean
     install, cp1252 on a Western one). Claude Code writes the hook's stdin as

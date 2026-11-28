@@ -53,7 +53,7 @@ class TestMcpFallback:
     def test_mcp_fallback_non_dict_ledger_is_empty(
         self, temp_fallback_dir: Path, ledger: str
     ):
-        """JSON of the wrong shape reads as an empty ledger, not a crash (H-4)."""
+        """JSON of the wrong shape reads as an empty ledger, not a crash."""
         from superclaude.hooks.mcp_fallback import (
             _load_fallback_data,
             check_mcp_and_notify,

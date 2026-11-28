@@ -333,10 +333,9 @@ def uninstall(
     base_path = get_base_path(scope)
 
     # Project and local share ./.claude, so the install there may be the other
-    # scope's. `uninstall --scope local` over a committed project install
-    # deleted its content, left its settings.json hooks and CLAUDE.md import,
-    # and reported "0 failed" (review C-2). Same guard as `update`; a dry run
-    # refuses too, since the real run would.
+    # scope's. Uninstalling it under the wrong scope would delete its content
+    # and leave its settings.json hooks and CLAUDE.md import behind, so refuse
+    # as `update` does; a dry run refuses too, since the real run would.
     found = scope
     if scope != "user" and has_install(base_path):
         found = detect_scope(base_path.parent)

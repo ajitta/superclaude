@@ -51,7 +51,7 @@ def _find_prettier() -> str | None:
 
 
 def _unsafe_for_cmd(path: str) -> bool:
-    """Whether ``path`` holds a character cmd.exe would act on (H-8)."""
+    """Whether ``path`` holds a character cmd.exe would act on."""
     return any(ch in _CMD_METACHARS for ch in path)
 
 
@@ -71,7 +71,7 @@ def main() -> None:
     if path.suffix.lower() not in PRETTIER_EXTENSIONS:
         return
     # The prettier found is the project's own; a file outside the project is
-    # not this project's to format (H-7).
+    # not this project's to format.
     if not path_in_project(file_path):
         return
     if not path.is_absolute():

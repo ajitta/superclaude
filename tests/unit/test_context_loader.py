@@ -1336,11 +1336,10 @@ class TestCacheRecordsOnlyDeliveredContexts:
 
 
 class TestFailsOpenOnStateErrors:
-    """Broken hook state costs the dedup, never the injection (H-4).
+    """Broken hook state costs the dedup, never the injection.
 
-    Every other hook fails open; context_loader used to exit 1 with a
-    traceback and print nothing when its cache path was a directory or the MCP
-    fallback ledger held JSON of the wrong shape.
+    A cache path that is a directory, or an MCP fallback ledger holding JSON of
+    the wrong shape, must not end the hook with a traceback and no output.
     """
 
     PROMPT = "analyze this --tavily"

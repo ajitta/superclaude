@@ -19,7 +19,7 @@ from superclaude.scripts import test_runner_hook as hook
 @pytest.fixture(autouse=True)
 def _project_is_tmp_path(tmp_path, monkeypatch):
     """Edited files in these tests live under tmp_path, the project root: the
-    hook runs nothing for a file outside the project (H-7)."""
+    hook runs nothing for a file outside the project."""
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
 
 
@@ -276,7 +276,7 @@ def test_own_timeout_is_below_the_hooks_json_timeout() -> None:
 
 
 class TestProjectBoundaryAndLock:
-    """H-7: one test run per project at a time, and only for project files."""
+    """One test run per project at a time, and only for project files."""
 
     def test_test_runner_ignores_files_outside_project_root(
         self, monkeypatch, capsys, tmp_path
@@ -384,7 +384,7 @@ class TestProjectBoundaryAndLock:
 
 
 class TestRunnerLookupStaysInProject:
-    """H-7: the test command is looked up only inside the project; a Makefile
+    """The test command is looked up only inside the project; a Makefile
     or package.json above project_root() is another tree's and never runs."""
 
     def _project_in(self, outer, monkeypatch):

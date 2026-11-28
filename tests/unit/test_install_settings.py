@@ -1466,7 +1466,7 @@ class TestCheckClaudeMdImport:
 # Each hooks value Claude Code's settings schema rejects, with the key the
 # refusal has to name. The installer read every level as the right type and
 # raised AttributeError or TypeError: install after copying its content,
-# uninstall after deleting it (review v4.34.4, C-3).
+# uninstall after deleting it.
 _HOOK = {"type": "command", "command": "echo hi"}
 MALFORMED_HOOKS = [
     ([], "hooks"),
@@ -1544,7 +1544,7 @@ def test_malformed_hooks_shapes_are_refused_before_any_write(
 def test_same_command_with_and_without_timeout_merges_without_error(tmp_path: Path):
     """Valid settings: one entry runs a command twice, once with a timeout. The
     dedup signature sorted (type, command, None) against (type, command, 5) and
-    raised TypeError (review v4.34.4, C-3)."""
+    raised TypeError."""
     from superclaude.cli.install_settings import merge_hooks_to_settings
 
     base = tmp_path / ".claude"

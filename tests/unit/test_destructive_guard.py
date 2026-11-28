@@ -1,4 +1,4 @@
-"""Verdict table for the tokenizing destructive_guard (review item H-5).
+"""Verdict table for the tokenizing destructive_guard.
 
 The guard splits a Bash command into simple commands on unquoted control
 operators (``;``, ``&&``, ``||``, ``|``, ``&``, newline) and judges each one by

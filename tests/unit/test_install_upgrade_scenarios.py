@@ -815,9 +815,9 @@ def test_v3_update_refuses_another_scopes_install_in_the_same_base(
 def test_uninstall_refuses_scope_mismatch(
     tmp_path: Path, monkeypatch, dry_run: bool
 ) -> None:
-    """Review C-2: `uninstall --scope local --yes` over a project install
-    deleted its content, left its settings.json hooks and CLAUDE.md import
-    behind, and reported "0 failed". It refuses as `update` does."""
+    """`uninstall --scope local --yes` over a project install refuses, as
+    `update` does, instead of deleting its content and leaving its
+    settings.json hooks and CLAUDE.md import behind."""
     _home, project, _base = fresh_install(tmp_path, monkeypatch, "project")
     before = snapshot(tmp_path)
 
@@ -1307,7 +1307,7 @@ def test_q10_every_retired_name_is_on_a_retired_list() -> None:
     assert retired_names("output-styles") == set(), REGENERATE
     assert retired_names("skills") <= set(install_paths.LEGACY_SKILL_NAMES), REGENERATE
     # Equal, not a subset: install removes every listed command name, so a name
-    # no release shipped would delete a file the user made in commands/sc (C-4).
+    # no release shipped would delete a file the user made in commands/sc.
     assert retired_names("commands") == set(install_paths.RETIRED_COMMAND_FILES), (
         REGENERATE
     )

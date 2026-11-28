@@ -299,7 +299,7 @@ class TestNoRealHomeFootprint:
 
 
 class TestPostToolUseFailure:
-    """H-2: Claude Code reports a failed call on PostToolUseFailure, not PostToolUse.
+    """Claude Code reports a failed call on PostToolUseFailure, not PostToolUse.
 
     The hooks reference: PostToolUse runs "After a tool call succeeds" and
     PostToolUseFailure "After a tool call fails"; the failure payload carries
