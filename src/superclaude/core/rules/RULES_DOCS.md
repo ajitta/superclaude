@@ -42,7 +42,7 @@ Inline only (no file output): test, build, cleanup — console + tool artifacts 
 Durability routing (writing INTO a doc the session always loads: CLAUDE.md, AGENTS.md, `.claude/rules/**`, any file the start-of-session import chain pulls in)
   Admissible: invariants — true until someone deliberately changes the system — plus frozen evidence for them (past-tense measurement, version floor, citation). A date is fine; an expiring truth value is not.
   Expiry test: name the routine event that falsifies the sentence (file added, version shipped, upstream fix, a week passing). Nothing in the project notices that event → not an invariant. Route it:
-    task state, to-do, next step → TodoWrite | docs/features/<slug>/
+    task state, to-do, next step → the session's task tool (TaskCreate/TaskUpdate, or TodoWrite) when it has one, else a `- [ ]` checklist in the plan file | docs/features/<slug>/
     progress log, "what's new", migration narrative → commit body | CHANGELOG | features/ retrospective
     dated observation, open upstream bug → `.claude/rules/gotchas/<domain>.md` ([R19 Project Gotcha Capture], and /sc:reflect ages it) | the tracker link alone
     cross-session learning → /sc:insight (`.claude/insights.jsonl`) | `.claude/memories/` (/sc:save) | auto memory
@@ -77,7 +77,7 @@ Examples:
     "Committed" names a precondition: when it is unmet, tell the user or offer to commit; do not commit unasked.
     /sc:intent -> /sc:brainstorm | /sc:plan: User approves the intent text in their own words (a `--through` request is that approval); file committed before analysis starts
     /sc:brainstorm -> /sc:design: User approves discovery spec before designing (a `/sc:intent --through` request is that approval; with `--ask`, the user answers the Checkpoint questions)
-    /sc:brainstorm -> /sc:review: Spec self-review mandatory before /sc:plan handoff, because approved specs can still carry reversed decisions (see the /sc:brainstorm Self-review step)
+    /sc:brainstorm -> /sc:review: Spec self-review mandatory before /sc:plan handoff, because approved specs can still carry reversed decisions (see the /sc:brainstorm Self-review step). A `/sc:intent --through` run, for the spec review findings, fixes the Critical and Important ones in one fix round and sets `status: approved-for-plan` when no Critical finding remains; a Critical finding that remains after one fix round stops the run, and an Important one still open is left to the user
     /sc:design -> /sc:plan: Design spec committed (components pass [R18 Necessity Test] necessity test, deferred items marked, Areas of concern resolved by the owner, or planned past by the owner at the /sc:plan Load step or the /sc:roadmap Analyze step)
     /sc:design -> /sc:roadmap: Alternative to /sc:plan for a phased workflow, from the design (the same gate as /sc:design -> /sc:plan) or from a PRD/feature doc
     /sc:plan -> /sc:implement --plan: Plan document committed to repo

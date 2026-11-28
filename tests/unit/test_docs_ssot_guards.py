@@ -764,3 +764,105 @@ def test_readme_chains_end_at_a_workflow_gate():
         row = re.search(rf"^\| \*\*{goal}\*\* \| (.*) \|$", text, re.M)
         assert row and "/sc:plan" in row.group(1), goal
         assert row.group(1).rstrip().endswith("`/sc:reflect`"), goal
+
+
+# ------------------------------------------------------- review 2026-11-28 --
+# T-1: TaskCreate/TaskUpdate/TaskList and TodoWrite are on by default only on
+# some models (tools-reference "Task tool availability"), so shipped text that
+# names one also names the `- [ ]` checklist that works without them.
+_TASK_TOOL = re.compile(r"\b(?:TaskCreate|TaskUpdate|TaskList|TaskGet|TodoWrite)\b")
+
+
+def test_shipped_text_does_not_require_task_tools():
+    bare = []
+    for path in sorted([*_SRC.rglob("*.md"), *_SRC.rglob("*.py")]):
+        for n, line in enumerate(_read(path).splitlines(), 1):
+            for sentence in re.split(r"(?<=\.)\s+(?=[A-Z`])", line):
+                if _TASK_TOOL.search(sentence) and "checklist" not in sentence:
+                    bare.append(f"{path.relative_to(_SRC)}:{n}")
+    assert not bare, f"task tool named without the checklist fallback: {bare}"
+    assert "`- [ ]` checklist" in RETIRED_FLAGS["task-manage"]
+
+
+# T-2: workflow agents read, write and run commands (workflows "Behavior and
+# limits"); the rule the four places keep is the single writer.
+_SINGLE_WRITER = "the main loop is the single writer"
+
+
+def test_no_subprocess_writes_discarded_claim():
+    texts = {p.name: _read(p) for p in _SRC.rglob("*.md")}
+    texts["README.md"] = _read(_README)
+    stale = [name for name, text in texts.items() if "writes discarded" in text]
+    stale += [
+        name
+        for name, text in texts.items()
+        if re.search(r"subprocess (?:file )?writes are discarded", text)
+    ]
+    assert not stale, f"retired 'writes discarded' claim in: {stale}"
+    for rel in (
+        "core/rules/RULES_DELEGATION.md",
+        "commands/design.md",
+        "commands/plan.md",
+        "commands/implement.md",
+    ):
+        assert _SINGLE_WRITER in _read(_SRC / rel), rel
+
+
+# T-3: the roadmap example passes the spec review gate roadmap's Analyze
+# step applies to a draft discovery spec.
+def test_roadmap_example_passes_spec_review_gate():
+    body = _read(_SRC / "commands" / "roadmap.md")
+    ex = re.search(r'<example name="workflow-no-prd".*?</example>', body, re.S)
+    assert ex, "roadmap.md lost the workflow-no-prd example"
+    correct = re.search(r"- Correct:.*", ex.group(0))
+    assert correct, "workflow-no-prd has no Correct line"
+    line = correct.group(0)
+    assert "save to file" not in line
+    assert "/sc:review --scope spec" in line
+    assert line.index("/sc:review --scope spec") < line.index("/sc:roadmap")
+    assert line.index("/sc:brainstorm") < line.index("/sc:review --scope spec")
+
+
+# T-4: one rule for spec review findings in a --through run, in the three
+# places that state it.
+_THROUGH_SPEC_ANCHORS = [
+    "spec review findings",
+    "the Critical and Important ones in one fix round",
+    "`status: approved-for-plan` when no Critical finding remains",
+    "remains after one fix round",
+    "left to the user",
+]
+
+
+def _through_spec_texts() -> dict[str, str]:
+    texts = {}
+    intent = _read(_SRC / "commands" / "intent.md")
+    run = re.search(r"^\s*\d+\. Run \([^)]*\):.*$", intent, re.M)
+    assert run, "intent.md has no Run step"
+    texts["intent Run"] = run.group(0)
+    review = _read(_SRC / "commands" / "review.md")
+    gate = re.search(r"^\s*\d+\. Spec gate:.*$", review, re.M)
+    assert gate, "review.md has no Spec gate step"
+    texts["review Spec gate"] = gate.group(0)
+    rules = _read(_SRC / "core" / "rules" / "RULES_DOCS.md")
+    line = re.search(r"^\s*/sc:brainstorm -> /sc:review:.*$", rules, re.M)
+    assert line, "RULES_DOCS.md has no /sc:brainstorm -> /sc:review gate"
+    texts["gates brainstorm -> review"] = line.group(0)
+    return texts
+
+
+@pytest.mark.parametrize(
+    "where", ["intent Run", "review Spec gate", "gates brainstorm -> review"]
+)
+def test_through_run_handles_spec_review_findings(where):
+    text = _through_spec_texts()[where]
+    assert "--through" in text, where
+    missing = [a for a in _THROUGH_SPEC_ANCHORS if a not in text]
+    assert not missing, f"{where} lost {missing}"
+    assert not _SOFTENER.search(text), where
+
+
+def test_through_report_lists_open_spec_findings():
+    intent = _read(_SRC / "commands" / "intent.md")
+    report = re.search(r"^\s*\d+\. Report \([^)]*\):.*$", intent, re.M)
+    assert report and "Important spec review findings left open" in report.group(0)

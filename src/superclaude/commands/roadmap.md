@@ -28,7 +28,7 @@ description: Generate a phased implementation workflow from PRDs and feature req
 |---|---|
 | Feature path: `docs/features/<slug>/05-plan.md` (or `05<letter>-plan-workflow.md` variant) | Phase doc when slug resolves to existing/new feature folder |
 | Standalone path: `docs/plans/<topic>-workflow-<username>-YYYY-MM-DD.md` | One-off workflow, no related work expected |
-| TaskCreate/TaskUpdate items | Task tracking hierarchy |
+| The doc's `- [ ]` checklist | Task tracking hierarchy; the session's task tool (TaskCreate/TaskUpdate, or TodoWrite) mirrors it when the session has one |
   </outputs>
 
 
@@ -48,7 +48,7 @@ description: Generate a phased implementation workflow from PRDs and feature req
   <example name="workflow-no-prd" type="error-path">
     - Input: /sc:roadmap --strategy enterprise --delegate (no PRD or feature doc)
     - Why wrong: Workflow generation needs PRD or feature doc as input. No input = no tasks to generate.
-    - Correct: Make PRD first: /sc:brainstorm → /sc:design → save to file → /sc:roadmap PRD.md
+    - Correct: Write the requirements first: /sc:brainstorm → /sc:review --scope spec (sets the spec `approved-for-plan`) → /sc:design → /sc:roadmap with the feature name, which reads the folder's `04-design.md`
   </example>
 
   </examples>

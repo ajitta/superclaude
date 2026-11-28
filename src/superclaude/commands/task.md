@@ -11,11 +11,11 @@ description: Execute complex tasks as a tracked Epic → Story → Task hierarch
 
   <flow>
   1. Analyze: Parse requirements + dependency mapping
-  2. Decompose: Break into Epic → Story → Task hierarchy; each task starts open with an empty evidence note in its TaskCreate description
+  2. Decompose: Break into Epic → Story → Task hierarchy and record it in the task list: the session's task tool (TaskCreate/TaskUpdate, or TodoWrite) when it has one, else a `- [ ]` checklist in the response; each task starts open with an empty evidence note
   3. Strategy: Pick execution order (sequential for deps, parallel for independent, adaptive for mixed)
   4. Checkpoint: Changes affect >3 files → present numbered plan → wait for user approval
   5. Execute: run independent tasks in parallel, each as one `general-purpose` delegate with its domain checks in the prompt, per core/rules/RULES_DELEGATION.md `<sub_agent_decision>`
-  6. Validate: Quality gates + completion verification — a task is marked completed in TaskUpdate only when its evidence note cites the check that passed (exit code, test output, observed outcome); a sub-agent's result is a claim to check, not evidence
+  6. Validate: Quality gates + completion verification — a task is marked completed in the task list (TaskUpdate, TodoWrite, or its checklist box checked) only when its evidence note cites the check that passed (exit code, test output, observed outcome); a sub-agent's result is a claim to check, not evidence
   7. Cleanup: With --cleanup, delete completed and cancelled tasks and list stale and blocked ones, per the task cleanup section
   </flow>
 
@@ -26,7 +26,7 @@ description: Execute complex tasks as a tracked Epic → Story → Task hierarch
   </flags>
 
   <task_cleanup>
-    <description>Task cleanup via TaskUpdate delete</description>
+    <description>Task cleanup in the task list: TaskUpdate delete or a rewritten TodoWrite list when the session has that tool, else the items dropped from the checklist</description>
     <cleanable_states>
       - completed: finished tasks; deleted.
       - cancelled: user-cancelled tasks; deleted.
@@ -64,7 +64,7 @@ description: Execute complex tasks as a tracked Epic → Story → Task hierarch
   <gotchas>
   - task-count: avoid excessive sub-tasks; break each feature into at most 3-7 tasks
   - already-done: Check git log and existing code before creating implementation tasks
-  - workflow-task-state: Under a Workflow-tool fan-out, harness task-state may not survive the subagent boundary — the main loop owns TaskCreate/TaskUpdate and the >3-file approval checkpoint (the Checkpoint step); subagents return task results and cannot pause for input
+  - workflow-task-state: Under a Workflow-tool fan-out, the main loop owns the task list (task tool or checklist) and the >3-file approval checkpoint (the Checkpoint step); subagents return task results and cannot pause for input
   </gotchas>
 
   <bounds>

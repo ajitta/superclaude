@@ -400,8 +400,9 @@ RETIRED_FLAGS: dict[str, str] = {
     # behaviors appeared in 0/6 runs. The work they named lives in commands
     # and core/FLAGS.md.
     "task-manage": (
-        "Task Management mode removed — in-session task tools and /sc:save "
-        "cover it; /sc:task for a tracked hierarchy."
+        "Task Management mode removed — the session's task tools (or a "
+        "`- [ ]` checklist where they are off) and /sc:save cover it; "
+        "/sc:task for a tracked hierarchy."
     ),
     "orchestrate": (
         "Orchestration mode removed — /sc:select-tool and the core/FLAGS.md mcp "
