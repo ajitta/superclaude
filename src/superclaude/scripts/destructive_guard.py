@@ -14,9 +14,18 @@ commands on unquoted ``;``, ``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and
 newlines. Each simple command is judged by its words, so a quoted mention
 (``git commit -m "rm -rf /"``) never triggers, and a dangerous command cannot
 hide after ``;``, ``&&`` or on a second line. ``$(...)``, backticks,
-``sh -c '...'`` and ``eval`` bodies are judged too. A command with unbalanced
-quotes cannot be tokenized; it gets the pre-tokenizer regex verdict instead,
-which errs toward blocking.
+``sh -c '...'`` and ``eval`` bodies are judged too. Launchers that run the
+rest of their words as a command (``sudo``, ``env``, ``xargs``, ``nice``,
+``timeout``, ``ssh host``, ``busybox``, ``setsid``, ``stdbuf``, ``watch``, ...)
+are stripped first, and ``find ... -exec CMD ... ;`` judges ``CMD``. For any
+other command that is not a printing or searching one (``echo``, ``grep``,
+``cat``, ``git``, ...), an ``rm`` word later on the line is judged as an rm
+command, so an unknown launcher cannot hide it. A heredoc body is data, so
+notes about ``rm -rf /`` written with ``cat <<'EOF'`` pass; its ``$(...)`` still
+runs when the delimiter is unquoted, and the whole body is judged when a shell
+reads it as its script (``bash <<EOF``, ``cat <<EOF | sh``). A command with
+unbalanced quotes cannot be tokenized; it gets the pre-tokenizer regex verdict
+instead, which errs toward blocking.
 
 Blocks (deny):
   - ``rm`` with both a recursive flag (``-r``, ``-R``, ``--recursive``, in any
@@ -127,19 +136,64 @@ _PROTECTED_BRANCHES = frozenset({"main", "master"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
 # Words that only introduce the real command.
 _KEYWORDS = frozenset(
-    {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time"}
+    {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until"}
 )
-# Wrappers that run the rest of the line, with their options that take a value.
-_WRAPPER_VALUE_OPTS = {
-    "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
-    "doas": frozenset({"-u", "-C"}),
-    "env": frozenset({"-u", "-C", "-S"}),
-    "nice": frozenset({"-n"}),
-    "nohup": frozenset(),
-    "exec": frozenset({"-a"}),
-    "command": frozenset(),
-    "builtin": frozenset(),
+
+
+def _wrapper(value_opts: str = "", positionals: int = 0) -> tuple[frozenset, int]:
+    return frozenset(value_opts.split()), positionals
+
+
+# Launchers that run the rest of their words as a command: the options that
+# take a separate value (``--opt=value`` is one word and needs no entry), and
+# how many plain arguments come before the command (a host, a lock file, ...).
+_WRAPPERS: dict[str, tuple[frozenset, int]] = {
+    "sudo": _wrapper(
+        "-u -g -C -D -h -p -r -t -U -T --user --group --chdir --close-from"
+        " --host --prompt --role --type --other-user --command-timeout"
+    ),
+    "doas": _wrapper("-u -C"),
+    "env": _wrapper("-u -C -S --unset --chdir --split-string"),
+    "nice": _wrapper("-n --adjustment"),
+    "nohup": _wrapper(),
+    "exec": _wrapper("-a"),
+    "command": _wrapper(),
+    "builtin": _wrapper(),
+    "time": _wrapper("-f -o --format --output"),
+    "xargs": _wrapper(
+        "-a -d -E -I -L -n -P -s --arg-file --delimiter --eof --replace"
+        " --max-lines --max-args --max-procs --max-chars --process-slot-var"
+    ),
+    "busybox": _wrapper(),
+    "setsid": _wrapper(),
+    "stdbuf": _wrapper("-i -o -e --input --output --error"),
+    "ionice": _wrapper("-c -n -p -P -u --class --classdata --pid --pgid --uid"),
+    "chrt": _wrapper("", 1),  # chrt [options] priority command
+    "taskset": _wrapper("", 1),  # taskset [options] mask command
+    "watch": _wrapper("-n -d -q --interval --differences --equexit"),
+    "flock": _wrapper("-w -E --timeout --wait --conflict-exit-code", 1),
+    "chroot": _wrapper("--userspec --groups", 1),
+    "strace": _wrapper(
+        "-e -o -p -s -u -E -a -b -I -O -P -S -X --output --attach --user"
+    ),
+    "timeout": _wrapper("-s -k --signal --kill-after", 1),  # the duration
+    "ssh": _wrapper(
+        "-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w -B", 1
+    ),
 }
+# Commands that print, search or read their arguments rather than run them.
+# The rm safety net (``_segment_verdict``) never fires inside these.
+_PASSIVE = frozenset(
+    {
+        "echo", "printf", "print", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+        "cat", "bat", "less", "more", "head", "tail", "tee", "wc", "sort",
+        "uniq", "sed", "awk", "jq", "git", "man", "info", "help", "which",
+        "type", "whatis", "apropos", "tldr", "ls", "diff", "test", "[", "[[",
+        "true", "false", "read", "export", "alias", "history", "logger",
+    }
+)  # fmt: skip
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_HEREDOC_DELIM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _GIT_VALUE_OPTS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 )
@@ -152,15 +206,78 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # --------------------------------------------------------------------------
 
 
+def _heredoc_start(s: str, i: int) -> tuple[str, bool, bool, int] | None:
+    """Read the ``<<WORD`` or ``<<-WORD`` operator at ``s[i]``.
+
+    Returns (delimiter, strip_tabs, quoted, index after the word), or None
+    when this is a here-string (``<<<``) or the word is not a plain delimiter
+    (as in the arithmetic shift ``$((1<<2))``).
+    """
+    n = len(s)
+    if not s.startswith("<<", i) or s.startswith("<<<", i):
+        return None
+    j = i + 2
+    strip_tabs = j < n and s[j] == "-"
+    if strip_tabs:
+        j += 1
+    while j < n and s[j] in " \t":
+        j += 1
+    k = j
+    while k < n and s[k] not in " \t\r\n;&|<>()":
+        k += 1
+    word = s[j:k]
+    delim = word.replace("'", "").replace('"', "").replace("\\", "")
+    if not _HEREDOC_DELIM.fullmatch(delim):
+        return None
+    return delim, strip_tabs, delim != word, k
+
+
+def _heredoc_body_end(s: str, start: int, delim: str, strip_tabs: bool) -> int:
+    """Index of the delimiter line of a heredoc body starting at ``start``.
+
+    The body ends at that line; without one, it runs to the end of the text
+    (bash warns and still runs the command).
+    """
+    n = len(s)
+    pos = start
+    while pos < n:
+        nl = s.find("\n", pos)
+        line_end = n if nl < 0 else nl
+        line = s[pos:line_end]
+        if (line.lstrip("\t") if strip_tabs else line) == delim:
+            return pos
+        pos = line_end + 1
+    return n
+
+
+def _after_line(s: str, pos: int) -> int:
+    """Index just past the newline that ends the line containing ``pos``."""
+    nl = s.find("\n", pos)
+    return len(s) if nl < 0 else nl + 1
+
+
 def _find_paren_close(s: str, start: int) -> int:
     """Index of the ``)`` closing a ``$(`` whose body starts at ``start``, or -1."""
     depth = 1
+    pending: list[tuple[str, bool]] = []
     i, n = start, len(s)
     while i < n:
         c = s[i]
         if c == "\\":
             i += 2
             continue
+        if c == "\n" and pending:
+            i += 1
+            for delim, strip_tabs in pending:
+                i = _after_line(s, _heredoc_body_end(s, i, delim, strip_tabs))
+            pending.clear()
+            continue
+        if c == "<":
+            here = _heredoc_start(s, i)
+            if here is not None:
+                pending.append((here[0], here[1]))
+                i = here[3]
+                continue
         if c == "'":
             j = s.find("'", i + 1)
             if j < 0:
@@ -198,12 +315,16 @@ def _find_backtick_close(s: str, start: int) -> int:
     return -1
 
 
-def _split(s: str, depth: int = 0) -> list[list[str]] | None:
+def _split(
+    s: str, depth: int = 0, bodies: list[str] | None = None
+) -> list[list[str]] | None:
     """Split shell text into simple commands, each a list of unquoted words.
 
     Returns None when the text cannot be read as shell (unbalanced quotes or
     an unclosed substitution) or nests deeper than ``_MAX_DEPTH``. Bodies of
     ``$(...)`` and backticks are added as simple commands of their own.
+    Heredoc bodies are data, not commands; when ``bodies`` is given they are
+    appended to it so the caller can judge them if a shell reads them.
     """
     if depth > _MAX_DEPTH:
         return None
@@ -227,20 +348,57 @@ def _split(s: str, depth: int = 0) -> list[list[str]] | None:
             words.clear()
 
     def substitution(body: str) -> bool:
-        sub = _split(body, depth + 1)
+        sub = _split(body, depth + 1, bodies)
         if sub is None:
             return False
         segments.extend(sub)
         return True
+
+    def body_substitutions(body: str) -> bool:
+        """Judge ``$(...)`` and backticks in an unquoted-delimiter heredoc."""
+        k, m = 0, len(body)
+        while k < m:
+            if body[k] == "\\":
+                k += 2
+            elif body.startswith("$(", k):
+                j = _find_paren_close(body, k + 2)
+                if j < 0 or not substitution(body[k + 2 : j]):
+                    return False
+                k = j + 1
+            elif body[k] == "`":
+                j = _find_backtick_close(body, k + 1)
+                if j < 0 or not substitution(body[k + 1 : j]):
+                    return False
+                k = j + 1
+            else:
+                k += 1
+        return True
+
+    pending: list[tuple[str, bool, bool]] = []  # heredocs opened on this line
 
     while i < n:
         c = s[i]
         if c in " \t\r":
             end_word()
             i += 1
+        elif c == "\n" and pending:
+            end_segment()
+            i += 1
+            for delim, strip_tabs, quoted in pending:
+                body_end = _heredoc_body_end(s, i, delim, strip_tabs)
+                if not quoted and not body_substitutions(s[i:body_end]):
+                    return None
+                if bodies is not None:
+                    bodies.append(s[i:body_end])
+                i = _after_line(s, body_end)
+            pending.clear()
         elif c in "\n;&|()":
             end_segment()
             i += 1
+        elif c == "<" and (here := _heredoc_start(s, i)) is not None:
+            end_word()
+            pending.append(here[:3])
+            i = here[3]
         elif c in "<>":
             if in_word and "".join(cur).isdigit():  # fd number, as in 2>&1
                 cur.clear()
@@ -338,23 +496,22 @@ def _strip_redirects(words: list[str]) -> list[str]:
 
 
 def _command_words(words: list[str]) -> list[str]:
-    """Drop keywords, variable assignments and wrappers (sudo, env, ...)."""
+    """Drop keywords, variable assignments and launchers (sudo, xargs, ...)."""
     i, n = 0, len(words)
     while i < n:
         w = words[i]
         base = w.rsplit("/", 1)[-1]
         if w in _KEYWORDS or _ASSIGNMENT.match(w):
             i += 1
-        elif base in _WRAPPER_VALUE_OPTS:
-            value_opts = _WRAPPER_VALUE_OPTS[base]
+        elif base in _WRAPPERS:
+            value_opts, positionals = _WRAPPERS[base]
             i += 1
             while i < n and words[i].startswith("-") and words[i] != "-":
+                if words[i] == "--":
+                    i += 1
+                    break
                 i += 2 if words[i] in value_opts else 1
-        elif base == "timeout":
-            i += 1
-            while i < n and words[i].startswith("-"):
-                i += 2 if words[i] in ("-s", "-k", "--signal", "--kill-after") else 1
-            i += 1  # the duration
+            i += positionals
         else:
             break
     return words[i:]
@@ -459,8 +616,35 @@ def _shell_c_script(args: list[str]) -> str | None:
     return None
 
 
+def _find_exec_commands(args: list[str]) -> list[list[str]]:
+    """The commands of ``find ... -exec CMD ... ;`` (or ``+``), in order."""
+    commands: list[list[str]] = []
+    k, n = 0, len(args)
+    while k < n:
+        if args[k] in _FIND_EXEC:
+            end = k + 1
+            while end < n and args[end] not in (";", "+"):
+                end += 1
+            commands.append(args[k + 1 : end])
+            k = end
+        k += 1
+    return commands
+
+
+def _rm_safety_net(args: list[str]) -> Verdict:
+    """Judge ``rm`` handed to a launcher this module does not know by name."""
+    for k, a in enumerate(args):
+        if a.rsplit("/", 1)[-1] == "rm" and _rm_verdict(args[k + 1 :]) == "deny":
+            return "deny"
+    return "allow"
+
+
 def _segment_verdict(words: list[str], depth: int) -> Verdict:
-    words = _command_words(_strip_redirects(words))
+    return _words_verdict(_strip_redirects(words), depth)
+
+
+def _words_verdict(words: list[str], depth: int) -> Verdict:
+    words = _command_words(words)
     if not words:
         return "allow"
     name = words[0].rsplit("/", 1)[-1]
@@ -474,11 +658,29 @@ def _segment_verdict(words: list[str], depth: int) -> Verdict:
         return "allow" if script is None else _text_verdict(script, depth + 1)
     if name == "eval":
         return _text_verdict(" ".join(args), depth + 1)
-    return "allow"
+    if name == "find":
+        verdict: Verdict = "allow"
+        for command in _find_exec_commands(args):
+            v = _words_verdict(command, depth + 1)
+            if _RANK[v] > _RANK[verdict]:
+                verdict = v
+        return verdict
+    if name in _PASSIVE:
+        return "allow"
+    return _rm_safety_net(args)
+
+
+def _reads_script_from_stdin(words: list[str]) -> bool:
+    """True for a shell started without ``-c``: it runs what stdin feeds it."""
+    words = _command_words(_strip_redirects(words))
+    if not words or words[0].rsplit("/", 1)[-1] not in _SHELLS:
+        return False
+    return _shell_c_script(words[1:]) is None
 
 
 def _text_verdict(text: str, depth: int = 0) -> Verdict:
-    segments = _split(text, depth)
+    bodies: list[str] = []
+    segments = _split(text, depth, bodies)
     if segments is None:
         return "deny" if _LEGACY_DENY.search(text) else "allow"
     verdict: Verdict = "allow"
@@ -487,7 +689,14 @@ def _text_verdict(text: str, depth: int = 0) -> Verdict:
         if _RANK[v] > _RANK[verdict]:
             verdict = v
             if v == "deny":
-                break
+                return verdict
+    # A heredoc is data unless a shell reads it as its script (`bash <<EOF`,
+    # `cat <<EOF | sh`); then its body is judged like the command line.
+    if bodies and any(_reads_script_from_stdin(w) for w in segments):
+        for body in bodies:
+            v = _text_verdict(body, depth + 1)
+            if _RANK[v] > _RANK[verdict]:
+                verdict = v
     return verdict
 
 
