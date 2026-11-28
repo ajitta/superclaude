@@ -830,55 +830,27 @@ def test_roadmap_example_passes_spec_review_gate():
     assert line.index("/sc:brainstorm") < line.index("/sc:review --scope spec")
 
 
-# One rule for spec review findings in a --through run, in the three
-# places that state it.
-_THROUGH_SPEC_ANCHORS = [
-    "spec review findings",
-    "the Critical and Important ones in one fix round",
-    "`status: approved-for-plan` when no Critical finding remains",
-    "remains after one fix round",
-    "left to the user",
-]
-
-
-def _through_spec_texts() -> dict[str, str]:
-    texts = {}
-    intent = _read(_SRC / "commands" / "intent.md")
-    run = re.search(r"^\s*\d+\. Run \([^)]*\):.*$", intent, re.M)
-    assert run, "intent.md has no Run step"
-    texts["intent Run"] = run.group(0)
+# The --through rule for spec review findings lives in review.md's Spec gate;
+# intent.md's Run step points there (the Run step calls /sc:review, so the
+# gate's text is in context when the spec review runs).
+def test_through_spec_findings_rule_lives_in_the_spec_gate():
     review = _read(_SRC / "commands" / "review.md")
     gate = re.search(r"^\s*\d+\. Spec gate:.*$", review, re.M)
     assert gate, "review.md has no Spec gate step"
-    texts["review Spec gate"] = gate.group(0)
-    rules = _read(_SRC / "core" / "rules" / "RULES_DOCS.md")
-    line = re.search(r"^\s*/sc:brainstorm -> /sc:review:.*$", rules, re.M)
-    assert line, "RULES_DOCS.md has no /sc:brainstorm -> /sc:review gate"
-    texts["gates brainstorm -> review"] = line.group(0)
-    return texts
-
-
-@pytest.mark.parametrize(
-    "where", ["intent Run", "review Spec gate", "gates brainstorm -> review"]
-)
-def test_through_run_handles_spec_review_findings(where):
-    text = _through_spec_texts()[where]
-    assert "--through" in text, where
-    anchors = _THROUGH_SPEC_ANCHORS + _THROUGH_SPEC_VERBS[where]
-    missing = [a for a in anchors if a not in text]
-    assert not missing, f"{where} lost {missing}"
-    assert not _SOFTENER.search(text), where
-
-
-# The verb each place uses for the fix round and the stop.
-_THROUGH_SPEC_VERBS = {
-    "intent Run": [
-        "spec review findings → fix the Critical",
-        "Stop and report instead",
-    ],
-    "review Spec gate": ["fix the Critical", "stops the run"],
-    "gates brainstorm -> review": ["fixes the Critical", "stops the run"],
-}
+    clause = gate.group(0).partition("--through")[2]
+    assert clause, "the Spec gate has no --through clause"
+    for anchor in (
+        "in one fix round",
+        "`status: approved-for-plan` when no Critical finding remains",
+        "stops the run",
+        "left to the user",
+    ):
+        assert anchor in clause, anchor
+    assert not _SOFTENER.search(gate.group(0))
+    intent = _read(_SRC / "commands" / "intent.md")
+    run = re.search(r"^\s*\d+\. Run \([^)]*\):.*$", intent, re.M)
+    assert run, "intent.md has no Run step"
+    assert "spec review findings → /sc:review's Spec gate rule" in run.group(0)
 
 
 def test_review_bounds_allow_the_through_fix_round():
