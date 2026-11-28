@@ -15,7 +15,6 @@ from superclaude.utils import settings_filename
 from .install_paths import (
     COMPONENTS,
     DIRECTORY_COMPONENTS,
-    RETIRED_COMMAND_FILES,
     SHARED_TARGET_COMPONENTS,
     _get_package_root,
     _get_source_dir,
@@ -28,6 +27,7 @@ from .install_paths import (
     legacy_skill_files,
     md_names,
     remove_legacy_skill,
+    shipped_command_files,
     shipped_md_names,
     shipped_names,
 )
@@ -345,7 +345,6 @@ def uninstall_all(
     #    and the directory goes only once empty.
     commands_sc_dir = base_path / "commands" / "sc"
     if commands_sc_dir.is_dir():
-        ours = shipped_names("commands") | set(RETIRED_COMMAND_FILES)
         try:
             entries = sorted(commands_sc_dir.iterdir())
         except OSError as e:
@@ -353,21 +352,25 @@ def uninstall_all(
             messages.append(f"❌ Failed to read {commands_sc_dir}/: {e}")
             failed += 1
         if entries is not None:
-            to_remove = [p for p in entries if p.name in ours and p.is_file()]
+            to_remove = shipped_command_files(commands_sc_dir)
             users_files = [p for p in entries if p not in to_remove]
             prefix = "[DRY-RUN] Would keep" if dry_run else "ℹ️  Kept"
             kept_lines = [
-                f"{prefix} {len(users_files)} file(s) in {commands_sc_dir} not shipped by "
-                "SuperClaude (yours to keep or delete):",
+                f"{prefix} {len(users_files)} file(s) in {commands_sc_dir} not "
+                "shipped by SuperClaude (yours to keep or delete):",
                 *(f"   {p}" for p in users_files),
             ]
-            if dry_run:
+            if not to_remove and users_files:
+                # Nothing of ours left: a repeat uninstall has nothing to do here.
+                messages.append(f"⏭️  No SC command files in {commands_sc_dir}/")
+                messages.extend(kept_lines)
+                skipped += 1
+            elif dry_run:
                 messages.append(
                     f"[DRY-RUN] Would remove: {len(to_remove)} SC command file(s) "
                     f"from {commands_sc_dir}/"
                 )
-                if users_files:
-                    messages.extend(kept_lines)
+                messages.extend(kept_lines if users_files else [])
                 removed += 1
             else:
                 try:

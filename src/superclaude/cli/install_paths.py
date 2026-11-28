@@ -203,11 +203,27 @@ def has_install(base_path: Path) -> bool:
     """Whether ``base_path`` holds a superclaude install of any release.
 
     ``superclaude/`` marks every release since the fork; the v4.1.x pip CLI
-    installed only ``commands/sc/`` (and a skill).
+    installed only ``commands/sc/`` (and a skill). That directory counts only
+    while it holds a command name some release shipped: uninstall leaves it
+    for the user's own files, and those alone are no install.
     """
-    return (base_path / "superclaude").is_dir() or (
-        base_path / "commands" / "sc"
-    ).is_dir()
+    if (base_path / "superclaude").is_dir():
+        return True
+    return bool(shipped_command_files(base_path / "commands" / "sc"))
+
+
+def shipped_command_files(commands_sc_dir: Path) -> List[Path]:
+    """Files in ``commands_sc_dir`` under a name some release shipped there.
+
+    This release's command names and RETIRED_COMMAND_FILES; a test holds the
+    two together equal to every command name in the shipped-names history.
+    """
+    ours = shipped_names("commands") | set(RETIRED_COMMAND_FILES)
+    try:
+        entries = sorted(commands_sc_dir.iterdir())
+    except OSError:
+        return []
+    return [p for p in entries if p.name in ours and p.is_file()]
 
 
 def installs_found(start: Path | None = None) -> List[Tuple[str, Path]]:
