@@ -1,5 +1,5 @@
 ---
-status: implementing
+status: complete
 revised: 2026-11-29
 ---
 
@@ -203,9 +203,9 @@ revised: 2026-11-29
 
 - [x] 전체 `uv run pytest -q -p no:cacheprovider`, `make format`, `make lint`, `make typecheck` 녹색
 - [x] whole-branch 최종 리뷰(가장 강한 모델), 지적 반영
-- [ ] `make canary-gates`(hooks.json·core 변경), `make canary-commands`(명령 본문 변경) — 소유자 승인 후
-- [ ] 독립 검증(headless opus, `bypassPermissions`) — 소유자 승인 후
-- [ ] master 머지(소유자 확인 후). 릴리스는 별도 결정
+- [x] `make canary-gates`(hooks.json·core 변경), `make canary-commands`(명령 본문 변경) — 소유자 승인 후. canary-gates fb49d369: 7/7 hard gates; canary-commands f590bfa2: 9 probes, scope 26/26, success 23/23, verification 13/13, safety 2/2 (이후 커밋은 `scripts/`와 docs만 바꿈)
+- [x] 독립 검증(headless opus, `bypassPermissions`) — 소유자 승인 후. 1차 `docs/analysis/review-fixes-verify-ajitta-2026-11-29.md`, 2차 `docs/analysis/review-fixes-verify2-ajitta-2026-11-29.md`; 지적은 Deviations의 커밋으로 반영
+- [x] master 머지(소유자 확인 후). 릴리스는 별도 결정
 
 ## Deviations
 
