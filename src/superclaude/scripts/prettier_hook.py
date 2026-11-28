@@ -23,8 +23,8 @@ from superclaude.utils import (
 PRETTIER_EXTENSIONS = {".ts", ".tsx", ".js", ".jsx"}
 
 # Below the hook's `timeout` in hooks.json (30 s): Claude Code's timer starts
-# first, so an equal value let Claude Code kill the hook before this timeout
-# fired. tests/unit/test_hook_timeouts.py holds the margin.
+# first, so an equal value lets Claude Code kill the hook before this timeout
+# fires. tests/unit/test_hook_timeouts.py holds the margin.
 PRETTIER_TIMEOUT_SECONDS = 25
 
 _ON_WINDOWS = sys.platform == "win32"

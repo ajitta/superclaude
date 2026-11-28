@@ -606,9 +606,9 @@ _FRAMEWORK_OWNED_PATHS = (
 
 
 # Below the `timeout` in hooks.json of both callers — SessionStart (5 s) and
-# Stop (10 s) — each of which runs git status once. At 5 s it equalled the
-# SessionStart timeout, so Claude Code killed the hook before this one fired.
-# tests/unit/test_hook_timeouts.py holds the margin.
+# Stop (10 s) — each of which runs git status once. Claude Code's timer starts
+# first, so a value equal to a caller's timeout lets Claude Code kill the hook
+# before this one fires. tests/unit/test_hook_timeouts.py holds the margin.
 GIT_STATUS_TIMEOUT_SECONDS = 3
 
 

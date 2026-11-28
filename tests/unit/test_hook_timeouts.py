@@ -83,8 +83,8 @@ def test_inner_timeouts_below_hooks_json_timeout(
 def test_stop_runs_git_status_once(monkeypatch) -> None:
     """The Stop budget above counts one git status; a second call doubles it.
 
-    With no baseline recorded, the change check used to run git status for the
-    fingerprint and again for the dirty-tree fallback.
+    With no baseline recorded, the change check runs git status once and uses
+    that output for both the fingerprint and the dirty-tree fallback.
     """
     calls: list[list[str]] = []
 
