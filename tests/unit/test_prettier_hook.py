@@ -231,6 +231,7 @@ def test_main_ignores_unsupported_extensions(tmp_path, monkeypatch, capsys, ext)
         ("a|b.ts", True),
         ("a^b.ts", True),
         ("a<b>.ts", True),
+        ("a!b!.ts", True),
         ("src/a.ts", False),
         (r"C:\Users\me\my app\src\a (1).tsx", False),
     ],
@@ -240,3 +241,17 @@ def test_prettier_skips_cmd_with_metachars_on_windows(path, unsafe):
     # argument can run another command (H-8). Not reproducible on Linux; the
     # judgement is tested directly.
     assert hook._unsafe_for_cmd(path) is unsafe
+
+
+@pytest.mark.parametrize("tool_input", [None, "a.ts", ["a.ts"], 3])
+def test_non_object_tool_input_is_ignored(monkeypatch, capsys, tool_input):
+    monkeypatch.setattr(
+        hook, "_find_prettier", lambda: pytest.fail("looked up prettier")
+    )
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"tool_input": tool_input}))
+    )
+
+    hook.main()
+
+    assert capsys.readouterr().out == ""

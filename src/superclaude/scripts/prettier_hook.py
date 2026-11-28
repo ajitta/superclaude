@@ -31,8 +31,9 @@ _ON_WINDOWS = sys.platform == "win32"
 
 # Characters cmd.exe acts on when it re-parses a batch file's command line.
 # CreateProcess runs a .cmd/.bat target through cmd.exe, and Python's argv
-# quoting does not escape these, so a file named `a&calc&.ts` would run calc.
-_CMD_METACHARS = frozenset('&|^%"<>')
+# quoting does not escape these, so a file named `a&calc&.ts` would run calc
+# (`!` expands variables under delayed expansion).
+_CMD_METACHARS = frozenset('&|^%"<>!')
 
 
 def _find_prettier() -> str | None:
@@ -59,8 +60,11 @@ def main() -> None:
     if data is None:
         return
 
-    file_path = data.get("tool_input", {}).get("file_path", "")
-    if not file_path:
+    tool_input = data.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return
+    file_path = tool_input.get("file_path", "")
+    if not isinstance(file_path, str) or not file_path:
         return
 
     path = Path(file_path)

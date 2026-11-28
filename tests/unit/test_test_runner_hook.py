@@ -383,6 +383,86 @@ class TestProjectBoundaryAndLock:
         assert len(calls) == 1
 
 
+class TestRunnerLookupStaysInProject:
+    """H-7: the test command is looked up only inside the project; a Makefile
+    or package.json above project_root() is another tree's and never runs."""
+
+    def _project_in(self, outer, monkeypatch):
+        project = outer / "proj"
+        (project / "src").mkdir(parents=True)
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project))
+        edited = project / "src" / "a.py"
+        edited.write_text("")
+        return edited
+
+    @pytest.mark.parametrize("with_git", [True, False], ids=["git-above", "no-git"])
+    def test_parent_makefile_does_not_run(
+        self, monkeypatch, capsys, tmp_path, with_git
+    ):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        if with_git:
+            (tmp_path / ".git").mkdir()
+        (outer / "Makefile").write_text("test:\n\ttouch PWNED\n")
+        edited = self._project_in(outer, monkeypatch)
+
+        assert hook.detect_test_command(str(edited)) is None
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(edited))
+        hook.main()
+        assert calls == []
+        assert capsys.readouterr().out == ""
+
+    def test_parent_package_json_does_not_run(self, monkeypatch, capsys, tmp_path):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        (outer / "package.json").write_text(
+            json.dumps({"scripts": {"test": "touch PWNED"}})
+        )
+        edited = self._project_in(outer, monkeypatch)
+
+        assert hook.detect_test_command(str(edited)) is None
+        calls = _capture_run(monkeypatch)
+        _feed_stdin(monkeypatch, str(edited))
+        hook.main()
+        assert calls == []
+
+    def test_parent_pyproject_does_not_run_authoring_tests(self, monkeypatch, tmp_path):
+        outer = tmp_path / "outer"
+        (outer / "proj" / "superclaude" / "agents").mkdir(parents=True)
+        (outer / "pyproject.toml").write_text("")
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(outer / "proj"))
+        edited = outer / "proj" / "superclaude" / "agents" / "x.md"
+        edited.write_text("")
+
+        assert hook.detect_authoring_test(str(edited)) is None
+
+    def test_marker_at_project_root_still_found(self, monkeypatch, tmp_path):
+        outer = tmp_path / "outer"
+        outer.mkdir()
+        (outer / "Makefile").write_text("test:\n\ttouch PWNED\n")
+        edited = self._project_in(outer, monkeypatch)
+        (edited.parents[1] / "Makefile").write_text("test:\n\ttrue\n")
+
+        cmd, cwd = hook.detect_test_command(str(edited))
+        assert cmd == "make test"
+        assert Path(cwd).resolve() == edited.parents[1].resolve()
+
+
+@pytest.mark.parametrize("tool_input", [None, "x.py", ["x.py"], 3])
+def test_non_object_tool_input_is_ignored(monkeypatch, capsys, tool_input):
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps({"tool_input": tool_input}))
+    )
+    monkeypatch.setenv("SUPERCLAUDE_AUTO_TEST", "1")
+    calls = _capture_run(monkeypatch)
+
+    hook.main()
+
+    assert calls == []
+    assert capsys.readouterr().out == ""
+
+
 def test_stale_lock_age_is_at_least_the_hooks_json_timeout() -> None:
     # A lock younger than the hook timeout may belong to a live run; one older
     # cannot, because Claude Code has ended that hook by then.

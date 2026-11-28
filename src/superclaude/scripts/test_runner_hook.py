@@ -70,6 +70,23 @@ AUTHORING_TEST_MAP = {
 }
 
 
+def _dirs_up_to_project_root(path: Path) -> list[Path]:
+    """``path``'s directory and its parents up to ``project_root()``, nearest
+    first; [] when ``path`` is outside the project.
+
+    A marker (pyproject.toml, package.json, Makefile) above the project root
+    belongs to another tree, so its scripts never run for this project's edits
+    (H-7).
+    """
+    root = project_root().resolve()
+    dirs: list[Path] = []
+    for parent in path.resolve().parents:
+        dirs.append(parent)
+        if parent == root:
+            return dirs
+    return []
+
+
 def detect_authoring_test(file_path: str) -> tuple[str, Path] | None:
     """If a superclaude .md authoring file was edited, return (pytest cmd, cwd)."""
     path = Path(file_path)
@@ -80,7 +97,7 @@ def detect_authoring_test(file_path: str) -> tuple[str, Path] | None:
         return None
     for segment, test_file in AUTHORING_TEST_MAP.items():
         if segment in parts:
-            for parent in path.resolve().parents:
+            for parent in _dirs_up_to_project_root(path):
                 if (parent / "pyproject.toml").exists():
                     return (
                         f"uv run python -m pytest {test_file} --tb=short -q",
@@ -168,12 +185,10 @@ def detect_test_command(file_path: str) -> tuple[str, Path] | None:
 
     The directory is the one whose marker file was found, so a sub-project
     in a monorepo runs its own suite rather than whatever lives at the
-    hook's CWD.
+    hook's CWD. The search stops at the project root (and at a git root
+    below it).
     """
-    path = Path(file_path).resolve()
-
-    # Walk up to find project root indicators
-    for parent in [path.parent, *path.parents]:
+    for parent in _dirs_up_to_project_root(Path(file_path)):
         if (parent / "pyproject.toml").exists() or (parent / "setup.py").exists():
             if (parent / "Makefile").exists():
                 return "make test", parent
@@ -257,7 +272,10 @@ def main() -> None:
         return
 
     try:
-        file_path = data.get("tool_input", {}).get("file_path", "")
+        tool_input = data.get("tool_input")
+        if not isinstance(tool_input, dict):
+            return
+        file_path = tool_input.get("file_path", "")
         if not isinstance(file_path, str) or not file_path:
             return
         # An edit outside the project must not run another tree's Makefile or
