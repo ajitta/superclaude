@@ -217,4 +217,4 @@ revised: 2026-11-29
 - H-7: test runner 찾기는 project root에서 멈춘다. root 위 디렉터리의 `Makefile`/`package.json`(monorepo 상위 포함)은 다른 트리의 것으로 보고 실행하지 않는다.
 - 테스트 위치: 계획의 `tests/unit/scripts/test_*.py` 대신 기존 파일 옆 `tests/unit/test_destructive_guard.py`, `tests/unit/test_context_loader.py`, `tests/unit/test_loop_guard.py`에 두었다. `force_utf8_stdio`는 `scripts/utils.py`가 아니라 hook 공용 모듈 `src/superclaude/utils/__init__.py`에 있다.
 - T-8: Ruling 외에 `review.md`의 `<never>` 예외 문구와 `task.md` 정리 문구를 함께 고쳤다. 같은 규칙(task 도구 선택, 단일 작성자)을 말하는 자리라 한 곳만 고치면 서로 어긋나서다.
-- whole-branch 최종 리뷰 반영: `uninstall`도 `commands/sc`에서 출하 이름(현재+폐기)만 지우고 사용자 파일은 남겨 이름을 알린다. CHANGELOG `Upgrade:` 줄, `shipped_names_history.json` 재생성, `context_reset`의 비UTF-8 ledger, destructive_guard의 `-o` 값과 `((...))` 안 `<<`, eval의 `GIT_CEILING_DIRECTORIES`, 코드 주석의 리뷰 항목 표기 제거. 커밋 1e8852b1..eee2002e.
+- whole-branch 최종 리뷰 반영: `uninstall`도 `commands/sc`에서 출하 이름(현재+폐기)만 지우고 사용자 파일은 남겨 이름을 알린다. CHANGELOG `Upgrade:` 줄, `shipped_names_history.json` 재생성, `context_reset`의 비UTF-8 ledger, destructive_guard의 `-o` 값과 `((...))` 안 `<<`, eval의 `GIT_CEILING_DIRECTORIES`, 코드 주석의 리뷰 항목 표기 제거. 커밋 1e8852b1부터 e2a72f02까지.
