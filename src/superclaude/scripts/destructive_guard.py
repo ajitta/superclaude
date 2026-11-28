@@ -17,13 +17,18 @@ hide after ``;``, ``&&`` or on a second line. ``$(...)``, backticks,
 ``sh -c '...'`` and ``eval`` bodies are judged too. Launchers that run the
 rest of their words as a command (``sudo``, ``env``, ``xargs``, ``nice``,
 ``timeout``, ``ssh host``, ``busybox``, ``setsid``, ``stdbuf``, ``watch``, ...)
-are stripped first, and ``find ... -exec CMD ... ;`` judges ``CMD``. For any
-other command that is not a printing or searching one (``echo``, ``grep``,
-``cat``, ``git``, ...), an ``rm`` word later on the line is judged as an rm
-command, so an unknown launcher cannot hide it. A heredoc body is data, so
+are stripped first, ``find ... -exec CMD ... ;`` judges ``CMD`` and
+``git rebase --exec CMD`` judges ``CMD``. For any other command that is not a
+printing or searching one (``echo``, ``grep``, ``cat``, ``git``, ...), an
+``rm`` word later on the line is judged as an rm command, and each argument
+holding whitespace or ``;&|`` is judged as a command line of its own (the value
+of ``--opt=value``), because that command may run it through a shell
+(``ssh host 'rm -rf /'``, ``su -c``, ``docker exec c sh -c``, ``python3 -c``).
+A heredoc body is data when a printing or reading command receives it, so
 notes about ``rm -rf /`` written with ``cat <<'EOF'`` pass; its ``$(...)`` still
-runs when the delimiter is unquoted, and the whole body is judged when a shell
-reads it as its script (``bash <<EOF``, ``cat <<EOF | sh``). A command with
+runs when the delimiter is unquoted. Any other receiver can run the body
+(``bash <<EOF``, ``python3 - <<EOF``, ``ssh host <<EOF``, ``cat <<EOF | sh``),
+so then the whole body is judged. A command with
 unbalanced quotes cannot be tokenized; it gets the pre-tokenizer regex verdict
 instead, which errs toward blocking.
 
@@ -128,6 +133,8 @@ _RANK = {"allow": 0, "ask": 1, "deny": 2}
 # Stand-in for a redirection operator: the word after it is a file name, not
 # an argument of the command.
 _REDIRECT = "\x00redirect"
+# Marks a simple command that receives a heredoc on its stdin.
+_HEREDOC = "\x00heredoc"
 
 _MAX_DEPTH = 8
 
@@ -423,6 +430,7 @@ def _split(
         elif c == "<" and i > arith_end and (here := _heredoc_start(s, i)) is not None:
             end_word()
             pending.append(here[:3])
+            words.append(_HEREDOC)
             i = here[3]
         elif c in "<>":
             if in_word and "".join(cur).isdigit():  # fd number, as in 2>&1
@@ -515,7 +523,7 @@ def _strip_redirects(words: list[str]) -> list[str]:
             skip = False
         elif w == _REDIRECT:
             skip = True
-        else:
+        elif w != _HEREDOC:
             out.append(w)
     return out
 
@@ -631,23 +639,52 @@ def _push_verdict(args: list[str]) -> Verdict:
     return verdict
 
 
-def _git_verdict(args: list[str]) -> Verdict:
+def _git_verdict(args: list[str], depth: int) -> Verdict:
     i, n = 0, len(args)
     while i < n and args[i].startswith("-"):
         i += 2 if args[i] in _GIT_VALUE_OPTS else 1
     if i < n and args[i] == "push":
         return _push_verdict(args[i + 1 :])
+    if i < n and args[i] == "rebase":
+        # `git rebase --exec CMD` / `-x CMD` runs CMD through the shell.
+        verdict: Verdict = "allow"
+        rest = args[i + 1 :]
+        for k, a in enumerate(rest):
+            if a in ("-x", "--exec") and k + 1 < len(rest):
+                verdict = _max(verdict, _text_verdict(rest[k + 1], depth + 1))
+            elif a.startswith("--exec="):
+                verdict = _max(verdict, _text_verdict(a[7:], depth + 1))
+        return verdict
     return "allow"
 
 
+# Shell options whose value is the next word (``bash -o pipefail -c ...``).
+_SHELL_VALUE_OPTS = frozenset({"-o", "-O", "+o", "+O", "--rcfile", "--init-file"})
+
+
 def _shell_c_script(args: list[str]) -> str | None:
-    """The script of ``sh -c SCRIPT`` (also ``-lc``, ``-ec``), else None."""
-    for k, a in enumerate(args):
-        if a == "--" or not a.startswith("-"):
-            return None
-        if not a.startswith("--") and "c" in a[1:]:
-            return args[k + 1] if k + 1 < len(args) else None
-    return None
+    """The script of ``sh -c SCRIPT`` (also ``-lc``, ``-ec``), else None.
+
+    With ``-c`` the script is the first word that is not an option or an
+    option's value.
+    """
+    has_c = False
+    k, n = 0, len(args)
+    while k < n:
+        a = args[k]
+        if a in ("--", "-"):
+            k += 1
+            break
+        if a in _SHELL_VALUE_OPTS:
+            k += 2
+        elif a.startswith("--"):
+            k += 1
+        elif len(a) > 1 and a[0] in "-+":
+            has_c = has_c or (a[0] == "-" and "c" in a[1:])
+            k += 2 if a[-1] in "oO" else 1
+        else:
+            break
+    return args[k] if has_c and k < n else None
 
 
 def _find_exec_commands(args: list[str]) -> list[list[str]]:
@@ -673,35 +710,62 @@ def _rm_safety_net(args: list[str]) -> Verdict:
     return "allow"
 
 
+def _max(a: Verdict, b: Verdict) -> Verdict:
+    return a if _RANK[a] >= _RANK[b] else b
+
+
+_SHELL_TEXT = re.compile(r"[\s;&|]")
+
+
+def _args_as_text(words: list[str], depth: int) -> Verdict:
+    """Judge each word that reads as shell text (``ssh host 'rm -rf /'``).
+
+    A command this module does not know may run an argument through a shell:
+    ``ssh``, ``su -c``, ``watch``, ``docker exec c sh -c``, ``python3 -c``.
+    So a word holding whitespace or ``;&|`` is judged as a command line of its
+    own; for ``--opt=value`` the value is.
+    """
+    verdict: Verdict = "allow"
+    for w in words:
+        if not _SHELL_TEXT.search(w):
+            continue
+        if w.startswith("-") and "=" in w:
+            w = w.split("=", 1)[1]
+        verdict = _max(verdict, _text_verdict(w, depth + 1))
+        if verdict == "deny":
+            break
+    return verdict
+
+
 def _segment_verdict(words: list[str], depth: int) -> Verdict:
     return _words_verdict(_strip_redirects(words), depth)
 
 
 def _words_verdict(words: list[str], depth: int) -> Verdict:
-    words = _command_words(words)
-    if not words:
-        return "allow"
-    name = words[0].rsplit("/", 1)[-1]
-    args = words[1:]
+    command = _command_words(words)
+    launcher = words[: len(words) - len(command)]
+    if not command:
+        return _args_as_text(launcher, depth)
+    name = command[0].rsplit("/", 1)[-1]
+    args = command[1:]
     if name == "rm":
         return _rm_verdict(args)
     if name == "git":
-        return _git_verdict(args)
+        return _git_verdict(args, depth)
     if name in _SHELLS:
         script = _shell_c_script(args)
-        return "allow" if script is None else _text_verdict(script, depth + 1)
+        if script is not None:
+            return _text_verdict(script, depth + 1)
     if name == "eval":
         return _text_verdict(" ".join(args), depth + 1)
     if name == "find":
         verdict: Verdict = "allow"
-        for command in _find_exec_commands(args):
-            v = _words_verdict(command, depth + 1)
-            if _RANK[v] > _RANK[verdict]:
-                verdict = v
+        for exec_command in _find_exec_commands(args):
+            verdict = _max(verdict, _words_verdict(exec_command, depth + 1))
         return verdict
     if name in _PASSIVE:
         return "allow"
-    return _rm_safety_net(args)
+    return _max(_rm_safety_net(args), _args_as_text(launcher + command, depth))
 
 
 def _reads_script_from_stdin(words: list[str]) -> bool:
@@ -710,6 +774,23 @@ def _reads_script_from_stdin(words: list[str]) -> bool:
     if not words or words[0].rsplit("/", 1)[-1] not in _SHELLS:
         return False
     return _shell_c_script(words[1:]) is None
+
+
+def _heredoc_is_script(words: list[str]) -> bool:
+    """True when this simple command may run the heredoc it receives.
+
+    A heredoc is data only for a command that prints or reads it (``cat``,
+    ``tee``, ``git``, ...: ``_PASSIVE``). Any other receiver (``bash``,
+    ``python3 -``, ``ssh host``, ``sudo -s``) can run it, and so can a shell
+    that a pipe feeds (``cat <<EOF | sh``).
+    """
+    if _HEREDOC not in words:
+        return _reads_script_from_stdin(words)
+    plain = _strip_redirects(words)
+    command = _command_words(plain)
+    if not command:
+        return bool(plain)  # only a launcher: `ssh host <<EOF`, `sudo -s <<EOF`
+    return command[0].rsplit("/", 1)[-1] not in _PASSIVE
 
 
 def _text_verdict(text: str, depth: int = 0) -> Verdict:
@@ -724,9 +805,10 @@ def _text_verdict(text: str, depth: int = 0) -> Verdict:
             verdict = v
             if v == "deny":
                 return verdict
-    # A heredoc is data unless a shell reads it as its script (`bash <<EOF`,
-    # `cat <<EOF | sh`); then its body is judged like the command line.
-    if bodies and any(_reads_script_from_stdin(w) for w in segments):
+    # A heredoc is data unless a command that can run it receives it
+    # (`bash <<EOF`, `python3 - <<EOF`, `cat <<EOF | sh`); then its body is
+    # judged like the command line.
+    if bodies and any(_heredoc_is_script(w) for w in segments):
         for body in bodies:
             v = _text_verdict(body, depth + 1)
             if _RANK[v] > _RANK[verdict]:
