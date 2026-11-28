@@ -162,14 +162,24 @@ def test_docs_do_not_hardcode_a_pass_count(path):
     )
 
 
-def test_readme_version_matches_pyproject():
-    """The version advertised in README must match the canonical pyproject version."""
+_README_VERSION_RES = {
+    "badge": re.compile(r"img\.shields\.io/badge/version-([^-\s\"]+)-blue"),
+    "Current Stable Version": re.compile(r"Current Stable Version \(v([^)\s]+)\)"),
+}
+
+
+def test_readme_versions_all_match_pyproject():
+    """README's version badge and its 'Current Stable Version' heading each name
+    the pyproject version exactly. A substring check passed when only one of
+    them was right, or when one read 4.34.40."""
     version = _pyproject_version()
     readme = _README.read_text(encoding="utf-8")
-    assert version in readme, (
-        f"README.md does not mention the current version {version!r} "
-        "(badge / 'Current Stable Version' drifted)"
-    )
+    for place, pattern in _README_VERSION_RES.items():
+        found = pattern.findall(readme)
+        assert found, f"README.md no longer has its {place} version"
+        assert set(found) == {version}, (
+            f"README.md {place} says {found}, pyproject.toml says {version!r}"
+        )
 
 
 _INSTALL_URL_RE = re.compile(

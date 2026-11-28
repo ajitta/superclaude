@@ -30,6 +30,8 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 - `/sc:design`, `/sc:plan`, `/sc:implement` and the delegation rules no longer say a fan-out subagent's file writes are discarded; Claude Code's workflow agents can write files. They state the rule itself: subagents return their output and the main loop writes it, so the main loop is the single writer of each output file.
 - `/sc:roadmap`'s example for a missing PRD runs `/sc:review --scope spec` before `/sc:design` and `/sc:roadmap`, as its own draft-spec gate requires, and drops the needless "save to file" step.
 - `/sc:intent --through` has a rule for spec review findings: it fixes the Critical and Important ones in one fix round and sets the spec `approved-for-plan` when no Critical finding remains, stops when one does, and lists open Important findings among the steps left to you. `/sc:review`'s Spec gate and the workflow gates say the same; before, the gate waited for a user who is not there.
+- `make release` passes the HEAD it releases to `make ci` (`make ci SHA=<commit>`; without `SHA`, `ci` still checks origin/master), and after `ci` it fetches origin/master again and stops when master moved. `ci` used to read origin/master afresh, so a push during the release could get the new commit's Tests run counted for a release of the old one. `make ci` with a `SHA` that is not origin/master and has no green run refuses to dispatch, since a dispatch tests master HEAD.
+- The dev extras pin ruff and mypy to a minor (`ruff>=0.17,<0.18`, `mypy>=2.4,<2.5`), so `uv pip install -e ".[dev]"` and CI install the same formatter, linter and type checker the repository is checked with.
 
 ## [4.34.4] - 2026-11-08
 
