@@ -29,7 +29,8 @@ A heredoc body is data when a printing or reading command receives it, so
 notes about ``rm -rf /`` written with ``cat <<'EOF'`` pass; its ``$(...)`` still
 runs when the delimiter is unquoted. Any other receiver can run the body
 (``bash <<EOF``, ``python3 - <<EOF``, ``ssh host <<EOF``, ``cat <<EOF | sh``),
-so then the whole body is judged. A command with
+so then the whole body is judged. A here-string (``bash <<< 'rm -rf /'``)
+is read the same way. A command with
 unbalanced quotes cannot be tokenized; it gets the pre-tokenizer regex verdict
 instead, which errs toward blocking.
 
@@ -352,8 +353,9 @@ def _split(
     Returns None when the text cannot be read as shell (unbalanced quotes or
     an unclosed substitution) or nests deeper than ``_MAX_DEPTH``. Bodies of
     ``$(...)`` and backticks are added as simple commands of their own.
-    Heredoc bodies are data, not commands; when ``bodies`` is given they are
-    appended to it so the caller can judge them if a shell reads them.
+    Heredoc bodies and here-strings (``<<< WORD``) are data, not commands;
+    when ``bodies`` is given they are appended to it so the caller can judge
+    them if a shell reads them.
     """
     if depth > _MAX_DEPTH:
         return None
@@ -361,17 +363,26 @@ def _split(
     words: list[str] = []
     cur: list[str] = []
     in_word = False
+    # The next word is a here-string (`<<< WORD`): stdin data, like a heredoc.
+    here_string = False
     i, n = 0, len(s)
 
     def end_word() -> None:
-        nonlocal in_word
+        nonlocal in_word, here_string
         if in_word:
-            words.append("".join(cur))
+            word = "".join(cur)
+            if not here_string:
+                words.append(word)
+            elif bodies is not None:
+                bodies.append(word)
+            here_string = False
             cur.clear()
             in_word = False
 
     def end_segment() -> None:
+        nonlocal here_string
         end_word()
+        here_string = False
         if words:
             segments.append(words.copy())
             words.clear()
@@ -433,6 +444,11 @@ def _split(
             pending.append(here[:3])
             words.append(_HEREDOC)
             i = here[3]
+        elif c == "<" and i > arith_end and s.startswith("<<<", i):
+            end_word()
+            words.append(_HEREDOC)
+            here_string = True
+            i += 3
         elif c in "<>":
             if in_word and "".join(cur).isdigit():  # fd number, as in 2>&1
                 cur.clear()

@@ -140,6 +140,10 @@ VERDICTS = [
     ('python3 - <<EOF\nimport os; os.system("rm -rf /*")\nEOF', "deny"),
     ("ssh host <<EOF\nrm -rf /*\nEOF", "deny"),
     ("sudo -s <<EOF\nrm -rf /*\nEOF", "deny"),
+    ("bash <<< 'rm -rf /'", "deny"),  # a here-string is the shell's script
+    ("sh -s <<< 'rm -rf ~'", "deny"),
+    ('bash <<<"git push -f origin main"', "deny"),
+    ("python3 <<< 'import os; os.system(\"rm -rf /\")'", "deny"),
     ("(( a <<b ))\nrm -rf /", "deny"),  # shift in an arithmetic command
     ("(( x = a<<b )) && ls\nrm -rf /", "deny"),
     ("echo $(( a <<b ))\nrm -rf /", "deny"),
@@ -180,6 +184,8 @@ VERDICTS = [
     ("cat <<EOF > f\nrm -rf /*\nEOF", "allow"),
     ("cat <<-EOF\n\trm -rf /\n\tEOF\nls", "allow"),
     ("cat <<'EOF'\n$(rm -rf /)\nEOF", "allow"),  # quoted delimiter: no expansion
+    ("cat <<< 'rm -rf /'", "allow"),
+    ("grep x <<< 'rm -rf /'", "allow"),
     (
         "git commit -m \"$(cat <<'EOF'\nfix: don't let rm -rf / or"
         ' git push --force origin main through\nEOF\n)"',
