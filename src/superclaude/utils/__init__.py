@@ -130,6 +130,49 @@ def run_shell(
     instead, so the same path runs. A descendant that leaves the session itself
     (``setsid``) is out of reach.
     """
+    return _run_tree(cmd, shell=True, timeout=timeout, cwd=cwd, text={"text": True})
+
+
+def run_argv_tree(
+    argv: list[str],
+    *,
+    timeout: float,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    input: str | None = None,
+) -> "subprocess.CompletedProcess[str]":
+    """``run_shell`` for an argv list: no shell, the same tree kill.
+
+    ``subprocess.run(argv, timeout=...)`` kills only the direct child. A
+    grandchild it started (``claude -p`` runs tools and MCP servers, a
+    ``prettier.cmd`` shim runs node) keeps running, and while it holds the
+    output pipes ``run`` waits for it after the timeout. Here the timeout, an
+    interrupt or a termination signal kills the whole tree, as in
+    ``run_shell``. ``input`` goes to stdin; text is UTF-8 both ways with
+    undecodable bytes replaced, so the locale code page never decides.
+    """
+    return _run_tree(
+        argv,
+        shell=False,
+        timeout=timeout,
+        cwd=cwd,
+        env=env,
+        input=input,
+        text={"encoding": "utf-8", "errors": "replace"},
+    )
+
+
+def _run_tree(
+    args: "str | list[str]",
+    *,
+    shell: bool,
+    timeout: float,
+    cwd: str | Path | None,
+    text: dict[str, Any],
+    env: dict[str, str] | None = None,
+    input: str | None = None,
+) -> "subprocess.CompletedProcess[str]":
+    """The process-tree runner behind ``run_shell`` and ``run_argv_tree``."""
     import subprocess
 
     extra: dict[str, Any] = (
@@ -138,39 +181,41 @@ def run_shell(
     restore = _exit_on_termination_signals()
     try:
         with subprocess.Popen(
-            cmd,
-            shell=True,
+            args,
+            shell=shell,
             cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE if input is not None else None,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            **text,
             **extra,
         ) as proc:
             try:
-                stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = proc.communicate(input=input, timeout=timeout)
             except subprocess.TimeoutExpired as exc:
-                _kill_process_tree(proc.pid)
+                kill_tree(proc.pid)
                 proc.kill()
                 try:
-                    # Drain the pipes so the shell can be reaped; a descendant
+                    # Drain the pipes so the child can be reaped; a descendant
                     # that detached from the tree must not hang the caller here.
                     proc.communicate(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
                 raise exc
             except BaseException:
-                # Ctrl-C, a termination signal (see above) or any other error:
-                # the command must not outlive the call, as with ``run``.
-                _kill_process_tree(proc.pid)
+                # Ctrl-C, a termination signal (see run_shell) or any other
+                # error: the command must not outlive the call, as with ``run``.
+                kill_tree(proc.pid)
                 proc.kill()
                 raise
-            return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
     finally:
         restore()
 
 
 def _exit_on_termination_signals() -> "Callable[[], None]":
-    """While run_shell's command runs, make SIGTERM and SIGHUP raise SystemExit.
+    """While a ``_run_tree`` command runs, make SIGTERM and SIGHUP raise SystemExit.
 
     Only a signal whose handler is the default (end the process at once) is
     changed, and only in the main thread on POSIX; a handler the caller set
@@ -200,8 +245,15 @@ def _exit_on_termination_signals() -> "Callable[[], None]":
     return restore
 
 
-def _kill_process_tree(pid: int) -> None:
-    """Kill ``pid`` and every process it started (run_shell's cleanup path)."""
+def kill_tree(pid: int) -> None:
+    """Kill ``pid`` and every process it started.
+
+    POSIX: ``pid`` must lead its own process group, i.e. it was started with
+    ``start_new_session=True`` (so pgid == pid); the whole group gets SIGKILL.
+    Windows: ``taskkill /F /T``. A process already gone is not an error. Used
+    by ``run_shell``/``run_argv_tree`` and by asyncio callers that spawn
+    themselves (parallel_ab's runner).
+    """
     import subprocess
 
     if sys.platform == "win32":
@@ -210,10 +262,27 @@ def _kill_process_tree(pid: int) -> None:
         import signal
 
         try:
-            # start_new_session made the shell a group leader: pgid == pid.
             os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
+
+
+def path_in_project(file_path: str) -> bool:
+    """Whether ``file_path`` lies under ``project_root()``, symlinks resolved.
+
+    A relative path is read from the project root, not the hook's CWD. Hooks
+    that run project tooling for an edited file (tests, prettier) check this
+    first, so an edit outside the project never runs that other tree's
+    Makefile, npm script or ``node_modules/.bin``.
+    """
+    root = project_root()
+    path = Path(file_path)
+    if not path.is_absolute():
+        path = root / path
+    try:
+        return path.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def atomic_write_text(path: Path, text: str) -> None:

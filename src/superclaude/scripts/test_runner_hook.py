@@ -4,7 +4,9 @@
 Detects project test runner (npm test / pytest / make test) and runs it.
 Cross-platform compatible (Windows/macOS/Linux).
 
-Only runs when a source code file is edited (not configs, docs, etc.).
+Only runs when a source code file under the project root is edited (not
+configs, docs, etc.), and at most one run per project at a time: an edit made
+while a run is going reports that tests were not run.
 Respects SUPERCLAUDE_AUTO_TEST=0 env var to disable.
 Outputs structured JSON systemMessage so Claude can react to results.
 """
@@ -14,15 +16,29 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from superclaude.utils import force_utf8_stdio, read_hook_input, run_shell
+from superclaude.utils import (
+    force_utf8_stdio,
+    hook_state_dir,
+    path_in_project,
+    project_key,
+    project_root,
+    read_hook_input,
+    run_shell,
+)
 
 # Below the hook's `timeout` in hooks.json (120 s): Claude Code's timer starts
 # with the hook, before this one, so an equal value lets Claude Code cut the
 # hook off first and run_shell's tree kill never runs
 # (test_test_runner_hook.py checks the gap).
 TEST_TIMEOUT_SECONDS = 110
+
+# A lock older than the hook's `timeout` in hooks.json (120 s) belongs to a run
+# Claude Code has already ended (killed before its `finally`), so the next edit
+# takes it over instead of skipping forever (test_test_runner_hook.py pins it).
+LOCK_STALE_SECONDS = 120
 
 # File extensions that should trigger test runs
 SOURCE_EXTENSIONS = {
@@ -197,6 +213,40 @@ def should_run(file_path: str) -> bool:
     return True
 
 
+def lock_file() -> Path:
+    """The per-project lock a running test suite holds."""
+    return hook_state_dir() / f"test_runner_{project_key()}.lock"
+
+
+def _acquire_lock(lock: Path) -> bool | None:
+    """Take ``lock``: True when taken, False when a live run holds it, None
+    when it cannot be made (the run goes ahead unlocked; a lock must never
+    stop the hook for good)."""
+    for _ in range(2):
+        try:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+                if age <= LOCK_STALE_SECONDS:
+                    return False
+                lock.unlink()
+            except FileNotFoundError:
+                pass  # the holder just finished: try again
+            except OSError:
+                return None
+            continue
+        except OSError:
+            return None
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        finally:
+            os.close(fd)
+        return True
+    return False
+
+
 def main() -> None:
     # Respect opt-out env var
     if os.environ.get("SUPERCLAUDE_AUTO_TEST", "1") == "0":
@@ -208,6 +258,14 @@ def main() -> None:
 
     try:
         file_path = data.get("tool_input", {}).get("file_path", "")
+        if not isinstance(file_path, str) or not file_path:
+            return
+        # An edit outside the project must not run another tree's Makefile or
+        # npm script (H-7).
+        if not path_in_project(file_path):
+            return
+        if not Path(file_path).is_absolute():
+            file_path = str(project_root() / file_path)
 
         detected = detect_authoring_test(file_path)
         if detected is None:
@@ -217,10 +275,32 @@ def main() -> None:
         if not detected:
             return
         test_cmd, cwd = detected
-
-        result = run_shell(test_cmd, timeout=TEST_TIMEOUT_SECONDS, cwd=cwd)
-
         file_name = Path(file_path).name
+
+        lock = lock_file()
+        held = _acquire_lock(lock)
+        if held is False:
+            print(
+                json.dumps(
+                    {
+                        "systemMessage": (
+                            f"Tests not run after editing {file_name}: a test "
+                            "run for this project is already running. Run the "
+                            "project's own test command once it ends to check "
+                            "this edit."
+                        )
+                    }
+                )
+            )
+            return
+        try:
+            result = run_shell(test_cmd, timeout=TEST_TIMEOUT_SECONDS, cwd=cwd)
+        finally:
+            if held:
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
 
         combined = result.stdout + result.stderr
         reason = runner_unavailable(combined, result.returncode)

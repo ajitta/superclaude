@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from superclaude.scripts.parallel_ab.observation import Observation, ToolCall
 from superclaude.scripts.parallel_ab.runner import (
     SpawnResult,
     _build_cmd,
+    _default_spawn,
     _looks_like_auth_fail,
     _parse_output,
     run_variant,
@@ -481,3 +484,53 @@ def test_stream_without_result_event_parses_best_effort():
     )
     assert parsed.input_tokens == 0 and parsed.output_tokens == 0
     assert parsed.is_error is False
+
+
+# The real spawner: a parent that starts a grandchild writing a marker after
+# 2 s. Cancelling the run or hitting its timeout must kill the whole tree;
+# proc.kill() alone reached only the direct child, and a cancel killed nothing.
+def _tree_cmd(tmp_path: Path) -> tuple[list[str], Path]:
+    marker = tmp_path / "survived"
+    script = tmp_path / "parent.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c',\n"
+        f"    \"import time; time.sleep(2); open({str(marker)!r}, 'w').close()\"])\n"
+        "time.sleep(5)\n",
+        encoding="utf-8",
+    )
+    return [sys.executable, str(script)], marker
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.asyncio
+async def test_parallel_ab_cancel_kills_tree(tmp_path: Path):
+    cmd, marker = _tree_cmd(tmp_path)
+    task = asyncio.ensure_future(_default_spawn(cmd, 30))
+    await asyncio.sleep(0.7)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(2.5)
+    assert not marker.exists(), "a cancelled run left the claude tree running"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.asyncio
+async def test_parallel_ab_timeout_kills_tree(tmp_path: Path):
+    cmd, marker = _tree_cmd(tmp_path)
+    start = time.monotonic()
+    with pytest.raises(asyncio.TimeoutError):
+        await _default_spawn(cmd, 1)
+    assert time.monotonic() - start < 2
+    await asyncio.sleep(2.5)
+    assert not marker.exists(), "a timed-out run left the claude tree running"
+
+
+@pytest.mark.asyncio
+async def test_parallel_ab_default_spawn_returns_output(tmp_path: Path):
+    result = await _default_spawn(
+        [sys.executable, "-c", "import sys; print('out'); sys.exit(3)"], 30
+    )
+    assert result.stdout.strip() == b"out"
+    assert result.returncode == 3

@@ -59,8 +59,8 @@ Every command is `superclaude hook <name>` — the console script, dispatched in
 
 ### PostToolUse
 
-- `superclaude hook prettier_hook` (matcher `Edit|Write`)
-- `superclaude hook test_runner_hook` (matcher `Edit|Write`, async)
+- `superclaude hook prettier_hook` (matcher `Edit|Write`) — files under the project root only
+- `superclaude hook test_runner_hook` (matcher `Edit|Write`, async) — files under the project root only, one suite per project at a time
 - `superclaude hook loop_guard` (matcher `Edit|Write|Bash`)
 
 ### PostToolUseFailure

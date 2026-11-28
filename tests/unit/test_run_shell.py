@@ -110,3 +110,61 @@ def test_a_signal_to_the_callers_group_stops_the_command_tree(
             caller.kill()
     time.sleep(2.5)
     assert not marker.exists(), f"{signame} to the caller left the command running"
+
+
+# run_argv_tree: the same tree kill for an argv list, no shell in between. The
+# auto-improve mutator, prettier_hook and parallel_ab (via kill_tree) use it;
+# ``subprocess.run(argv, timeout=...)`` kills only the direct child, and a
+# grandchild holding the output pipes kept ``run`` waiting until it finished.
+
+_GRANDCHILD_PARENT = """
+import subprocess, sys, time
+subprocess.Popen([sys.executable, "-c",
+    "import time; time.sleep(2); open({marker!r}, 'w').close()"])
+time.sleep(5)
+"""
+
+
+def test_run_argv_tree_returns_the_completed_process(tmp_path: Path) -> None:
+    from superclaude.utils import run_argv_tree
+
+    work = tmp_path / "work"
+    work.mkdir()
+    script = tmp_path / "child.py"
+    script.write_text(
+        "import os, sys\n"
+        "print(sys.stdin.read().upper())\n"
+        "print(os.environ['SC_PROBE'], os.getcwd(), file=sys.stderr)\n"
+        "sys.exit(4)\n",
+        encoding="utf-8",
+    )
+
+    proc = run_argv_tree(
+        [sys.executable, str(script)],
+        timeout=30,
+        cwd=work,
+        env={**os.environ, "SC_PROBE": "probe-é"},
+        input="héllo",
+    )
+
+    assert proc.returncode == 4
+    assert proc.stdout.strip() == "HÉLLO"
+    probe, cwd = proc.stderr.split(maxsplit=1)
+    assert probe == "probe-é"
+    assert Path(cwd.strip()).resolve() == work.resolve()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_run_argv_tree_kills_grandchild_on_timeout(tmp_path: Path) -> None:
+    from superclaude.utils import run_argv_tree
+
+    marker = tmp_path / "survived"
+    script = tmp_path / "parent.py"
+    script.write_text(_GRANDCHILD_PARENT.format(marker=str(marker)), encoding="utf-8")
+
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_argv_tree([sys.executable, str(script)], timeout=0.5)
+    assert time.monotonic() - start < 2
+    time.sleep(3)
+    assert not marker.exists(), "the grandchild outlived the timeout"

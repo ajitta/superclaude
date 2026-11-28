@@ -118,7 +118,7 @@ class TestMain:
         def _no_spawn(*a, **k):
             raise AssertionError(f"hook spawned a process without prettier: {a}")
 
-        monkeypatch.setattr(hook.subprocess, "run", _no_spawn)
+        monkeypatch.setattr(hook, "run_argv_tree", _no_spawn)
         _feed(monkeypatch, str(tmp_path / "app.ts"))
 
         hook.main()
@@ -126,6 +126,55 @@ class TestMain:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert captured.err == ""
+
+    def test_prettier_ignores_files_outside_project_root(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        _layout(tmp_path, monkeypatch, with_cmd=False)
+        monkeypatch.setattr(
+            hook, "run_argv_tree", lambda *a, **k: pytest.fail(f"ran {a}")
+        )
+        _feed(monkeypatch, str(tmp_path / "elsewhere" / "app.ts"))
+
+        hook.main()
+
+        assert capsys.readouterr().out == ""
+
+    def test_runs_through_the_tree_killing_helper_with_the_hook_timeout(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        project, _ = _layout(tmp_path, monkeypatch, with_cmd=False)
+        monkeypatch.setattr(hook, "_find_prettier", lambda: "/opt/prettier")
+        seen = []
+
+        def fake(argv, **kwargs):
+            seen.append((argv, kwargs))
+            raise hook.subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        monkeypatch.setattr(hook, "run_argv_tree", fake)
+        _feed(monkeypatch, str(project / "a.ts"))
+
+        hook.main()
+
+        assert seen[0][1]["timeout"] == hook.PRETTIER_TIMEOUT_SECONDS
+        assert "timeout" in capsys.readouterr().err
+
+    def test_windows_cmd_shim_skipped_for_unsafe_path(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        project, _ = _layout(tmp_path, monkeypatch, with_cmd=False)
+        monkeypatch.setattr(hook, "_ON_WINDOWS", True)
+        monkeypatch.setattr(
+            hook, "_find_prettier", lambda: str(project / "prettier.CMD")
+        )
+        monkeypatch.setattr(
+            hook, "run_argv_tree", lambda *a, **k: pytest.fail(f"ran {a}")
+        )
+        _feed(monkeypatch, str(project / "a&calc&.ts"))
+
+        hook.main()
+
+        assert capsys.readouterr().out == ""
 
     def test_runs_local_shim_with_path_containing_spaces(
         self, tmp_path, monkeypatch, capsys
@@ -171,3 +220,23 @@ def test_main_ignores_unsupported_extensions(tmp_path, monkeypatch, capsys, ext)
     hook.main()
 
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("path", "unsafe"),
+    [
+        ("a&calc&.ts", True),
+        ("%PATH%.ts", True),
+        ('x"y.ts', True),
+        ("a|b.ts", True),
+        ("a^b.ts", True),
+        ("a<b>.ts", True),
+        ("src/a.ts", False),
+        (r"C:\Users\me\my app\src\a (1).tsx", False),
+    ],
+)
+def test_prettier_skips_cmd_with_metachars_on_windows(path, unsafe):
+    # cmd.exe re-parses a .cmd shim's command line, so these characters in an
+    # argument can run another command (H-8). Not reproducible on Linux; the
+    # judgement is tested directly.
+    assert hook._unsafe_for_cmd(path) is unsafe
