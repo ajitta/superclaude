@@ -8,6 +8,8 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 ## [Unreleased]
 
+## [4.35.0] - 2026-11-29
+
 ### Changed
 
 - `install`, `update` and `uninstall` keep files in `commands/sc/` that SuperClaude never shipped and list them; they remove only command files a release shipped there (retired ones such as `spawn.md` included). `verify-drift` lists such files apart from drift, and a `commands/sc/` holding only your files is not an install.
