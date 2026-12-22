@@ -777,6 +777,40 @@ class TestJsonlHelpers:
         p.write_text('{"a": 1}\nnot json\n\n{"b": 2}\n', encoding="utf-8")
         assert iw._read_jsonl(p) == [{"a": 1}, {"b": 2}]
 
+    def test_read_survives_a_byte_that_is_not_utf8(self, tmp_path):
+        # One stray byte (an editor saving cp949, a torn write) made every
+        # `superclaude insight` read and the SessionStart pending count exit 1
+        # with a UnicodeDecodeError traceback.
+        p = tmp_path / "x.jsonl"
+        p.write_bytes(b'{"a": 1}\n\xff\xfe\n{"text": "caf\xe9"}\n{"b": 2}\n')
+        assert iw._read_jsonl(p) == [{"a": 1}, {"text": "caf\ufffd"}, {"b": 2}]
+
+    def test_read_skips_rows_that_are_not_objects(self, tmp_path):
+        p = tmp_path / "x.jsonl"
+        deep = "[" * 100_000 + "]" * 100_000  # RecursionError, not ValueError
+        p.write_text(f'[1, 2]\nnull\n"s"\n7\n{deep}\n{{"a": 1}}\n', encoding="utf-8")
+        assert iw._read_jsonl(p) == [{"a": 1}]
+
+    def test_an_undecodable_pending_file_does_not_break_the_cli(self, workdir, capsys):
+        (workdir / ".claude").mkdir(exist_ok=True)
+        (workdir / ".claude" / "insights.pending.jsonl").write_bytes(
+            b'\xff\xfe\n{"text": "kept", "source": "manual"}\n'
+        )
+        assert iw.main(["pending-count"]) == 0
+        assert "1 pending" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "raw",
+        [b'{"uuids": ["\xff\xfe"]}', b"[" * 100_000 + b"]" * 100_000],
+        ids=["not-utf8", "nested-past-recursion-limit"],
+    )
+    def test_an_unreadable_harvest_ledger_reads_as_empty(
+        self, tmp_path, monkeypatch, raw
+    ):
+        monkeypatch.setattr(iw, "hook_state_dir", lambda: tmp_path)
+        iw._harvest_ledger_file().write_bytes(raw)
+        assert iw._read_harvest_ledger() == []
+
     def test_write_appends_by_default_and_creates_parent(self, tmp_path):
         p = tmp_path / "nested" / "x.jsonl"
         iw._write_jsonl(p, [{"a": "한"}])

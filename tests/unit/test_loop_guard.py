@@ -272,6 +272,25 @@ class TestFailureModes:
         result = run_guard(pre_event("Bash", "ls"), project_dir)
         assert result == {}  # silent: Claude Code's own permission flow decides
 
+    @pytest.mark.parametrize(
+        "raw",
+        [b"\xff\xfe not utf-8", b"[" * 100_000 + b"]" * 100_000],
+        ids=["not-utf8", "nested-past-recursion-limit"],
+    )
+    def test_an_unreadable_state_file_is_replaced(self, project_dir, raw):
+        """A state file that cannot be decoded reads as empty and is rewritten.
+
+        The error used to reach main()'s catch-all, so the file was never
+        replaced and the breaker stayed off until the file aged out.
+        """
+        state_path = state_file(project_dir)
+        state_path.write_bytes(raw)
+        for _ in range(BLOCK_THRESHOLD):
+            run_guard(post_event("Bash", "make broken", "error: boom"), project_dir)
+        assert json.loads(state_path.read_text(encoding="utf-8"))["entries"]
+        result = run_guard(pre_event("Bash", "make broken"), project_dir)
+        assert result["decision"] == "block"
+
     def test_missing_claude_dir_auto_creates(self, tmp_path):
         """If .claude/ missing, guard should not crash — create on write."""
         result = run_guard(post_event("Bash", "foo", "err"), tmp_path)

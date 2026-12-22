@@ -110,6 +110,29 @@ class TestGetPrStatus:
         assert "draft" in result
         assert "https://github.com/org/repo/pull/1" in result
 
+    @pytest.mark.parametrize(
+        "raw",
+        [b"\xff\xfe not utf-8", b"[" * 100_000 + b"]" * 100_000],
+        ids=["not-utf8", "nested-past-recursion-limit"],
+    )
+    def test_an_unreadable_pr_cache_is_replaced(self, raw):
+        """A cache that cannot be decoded is a miss, then overwritten.
+
+        The UnicodeDecodeError used to leave get_pr_status, so every session
+        start on a feature branch ended this hook with a traceback.
+        """
+        from superclaude.scripts.session_init import _pr_cache_path
+
+        cache = _pr_cache_path()
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(raw)
+        branch = FakeCompletedProcess(returncode=0, stdout="feature/foo\n")
+        pr_data = {"isDraft": True, "url": "https://github.com/org/repo/pull/1"}
+        pr = FakeCompletedProcess(returncode=0, stdout=json.dumps(pr_data))
+        with self._mock_subprocess(branch, pr):
+            assert "draft" in get_pr_status()
+        assert "feature/foo" in json.loads(cache.read_text(encoding="utf-8"))
+
     def test_approved_pr(self):
         """Approved PR shows green circle indicator."""
         branch = FakeCompletedProcess(returncode=0, stdout="feature/bar\n")

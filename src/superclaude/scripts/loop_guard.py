@@ -62,7 +62,10 @@ def _load_state(path: Path) -> dict:
         if not isinstance(data["entries"], list):
             return {"entries": []}
         return data
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
+        # ValueError: bad JSON or bytes that are not UTF-8. Reading as empty
+        # lets the next save replace the file; an uncaught error here reached
+        # main()'s catch-all, which left the breaker off until the file aged out.
         return {"entries": []}
 
 

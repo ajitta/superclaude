@@ -98,7 +98,8 @@ def _read_pr_cache(branch: str) -> str | None:
             return None
         line = entry.get("line")
         return line if isinstance(line, str) else None
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, ValueError, RecursionError, AttributeError):
+        # ValueError: bad JSON or bytes that are not UTF-8
         return None
 
 
@@ -114,7 +115,7 @@ def _write_pr_cache(branch: str, line: str) -> None:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     data = loaded
-            except (OSError, json.JSONDecodeError):
+            except (OSError, ValueError, RecursionError):
                 data = {}
         data[branch] = {"ts": time.time(), "line": line}
         atomic_write_json(path, data)
