@@ -46,6 +46,17 @@ class TestParseHookInput:
     def test_empty_session_id_returns_none(self):
         assert _parse_hook_input(json.dumps({"session_id": ""}))[1] is None
 
+    @pytest.mark.parametrize("prompt", [None, ["--loop"], {"text": "--loop"}, 7])
+    def test_a_prompt_that_is_not_a_string_yields_empty_prompt(self, prompt):
+        # main() calls prompt.strip(); a list there was an AttributeError traceback.
+        stdin = json.dumps({"session_id": "s", "prompt": prompt})
+        assert _parse_hook_input(stdin) == ("", "s")
+
+    def test_json_nested_past_the_recursion_limit_is_not_json(self):
+        # json.loads raises RecursionError here, which is not a JSONDecodeError.
+        stdin = "[" * 100_000 + "]" * 100_000
+        assert _parse_hook_input(stdin) == (stdin, None)
+
     def test_system_source_yields_empty_prompt(self):
         stdin = json.dumps({"session_id": "s", "prompt": "--loop", "source": "system"})
         assert _parse_hook_input(stdin) == ("", "s")

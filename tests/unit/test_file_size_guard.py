@@ -109,6 +109,40 @@ class TestApprove:
         result = run_guard(tool_input)
         assert result == {}  # silent: Claude Code's own permission flow decides
 
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            '{"tool_input": null}',
+            '{"tool_input": "big.py"}',
+            '{"tool_input": ["big.py"]}',
+            '{"tool_input": {"file_path": 5}}',
+            '{"tool_input": {"file_path": ["big.py"]}}',
+            '{"tool_input": {"file_path": null}}',
+            "[" * 100_000 + "]" * 100_000,
+        ],
+        ids=[
+            "null-input",
+            "string-input",
+            "list-input",
+            "number-path",
+            "list-path",
+            "null-path",
+            "nested-past-recursion-limit",
+        ],
+    )
+    def test_malformed_payload_exits_zero_silently(self, raw):
+        # Exit 1 with a traceback is a hook error Claude Code shows on every Read.
+        result = subprocess.run(
+            [sys.executable, str(GUARD_SCRIPT)],
+            input=raw,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == ""
+        assert result.stderr == ""
+
 
 class TestBlock:
     """Tests where the guard should block the Read."""

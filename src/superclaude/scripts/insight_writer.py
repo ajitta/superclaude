@@ -869,7 +869,7 @@ def main(argv: list[str] | None = None, prog: str = "insight_writer") -> int:
     ):
         try:
             data = json.loads(sys.stdin.read() or "{}")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             data = {}
         if not isinstance(data, dict):
             data = {}

@@ -1184,19 +1184,20 @@ def _parse_hook_input(stdin_data: str) -> tuple[str, str | None]:
 
     The prompt is the JSON "prompt" field, else the raw text (stdin that is not
     a JSON object is itself the prompt). A harness-inserted turn yields an empty
-    prompt, since the user typed none of it. The session id keys mcp_fallback's
+    prompt, since the user typed none of it, and so does a "prompt" that is not
+    a string. The session id keys mcp_fallback's
     once-per-session dedup to the real Claude Code session, so hints re-arm each
     session instead of once per machine.
     """
     try:
         data = json.loads(stdin_data)
-    except (json.JSONDecodeError, TypeError):
+    except (json.JSONDecodeError, TypeError, RecursionError):
         data = None
     if not isinstance(data, dict):
         return ("" if _is_harness_turn(stdin_data, None) else stdin_data), None
     session_id = data.get("session_id")
     prompt = data.get("prompt", stdin_data)
-    if isinstance(prompt, str) and _is_harness_turn(prompt, data.get("source")):
+    if not isinstance(prompt, str) or _is_harness_turn(prompt, data.get("source")):
         prompt = ""
     return (
         prompt,

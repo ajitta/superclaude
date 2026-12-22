@@ -81,13 +81,19 @@ def _block_message(size: int, ext: str) -> str:
     )
 
 
-def _block_reason(tool_input: dict) -> str | None:
-    """Why this Read should be blocked, or None to let it through."""
+def _block_reason(tool_input: object) -> str | None:
+    """Why this Read should be blocked, or None to let it through.
+
+    A malformed payload (``tool_input`` that is not an object, a ``file_path``
+    that is not a string) is let through: the guard has nothing to measure.
+    """
+    if not isinstance(tool_input, dict):
+        return None
     # If limit or pages is set, caller is paginating — allow
     if tool_input.get("limit") is not None or tool_input.get("pages") is not None:
         return None
     file_path = tool_input.get("file_path", "")
-    if not file_path:
+    if not isinstance(file_path, str) or not file_path:
         return None
     ext = Path(file_path).suffix.lower()
     # Binary files have different Read paths
@@ -104,7 +110,7 @@ def main() -> None:
         data = read_hook_input()
         try:
             if data is not None:
-                reason = _block_reason(data.get("tool_input", {}))
+                reason = _block_reason(data.get("tool_input"))
         except OSError:
             pass  # Don't block on hook errors — fail open
 

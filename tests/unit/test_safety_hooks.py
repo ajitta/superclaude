@@ -256,6 +256,14 @@ class TestReadHookInput:
         monkeypatch.setattr("sys.stdin", io.StringIO(raw))
         assert read_hook_input() is None
 
+    def test_json_nested_past_the_recursion_limit_is_none(self, monkeypatch):
+        # json.loads raises RecursionError here, which is not a ValueError.
+        from superclaude.utils import read_hook_input
+
+        depth = 100_000
+        monkeypatch.setattr("sys.stdin", io.StringIO("[" * depth + "]" * depth))
+        assert read_hook_input() is None
+
     def test_tty_is_none(self, monkeypatch):
         from superclaude.utils import read_hook_input
 

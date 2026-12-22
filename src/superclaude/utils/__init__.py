@@ -70,7 +70,9 @@ def read_hook_input() -> dict | None:
     """The JSON object Claude Code piped to a hook, or None.
 
     None covers every "nothing to act on" case a hook must stay silent for: a
-    tty, empty stdin, text that is not JSON, and JSON that is not an object.
+    tty, empty stdin, text that is not JSON, JSON nested deeper than the parser
+    recurses (a RecursionError, not a ValueError), and JSON that is not an
+    object.
     A PreToolUse hook allows by printing nothing, so callers return on None
     rather than printing a decision (see hooks/README.md).
     """
@@ -79,7 +81,7 @@ def read_hook_input() -> dict | None:
         return None
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 

@@ -751,10 +751,15 @@ class TestRequestFromHook:
             "stop_hook_active": True,
         }
 
-    def test_malformed_payload_defaults(self, workdir, monkeypatch):
+    @pytest.mark.parametrize(
+        "raw",
+        ["not-json {garbage", "[" * 100_000 + "]" * 100_000],
+        ids=["garbage", "nested-past-recursion-limit"],
+    )
+    def test_malformed_payload_defaults(self, workdir, monkeypatch, raw):
         seen = []
         monkeypatch.setattr(iw, "cmd_request", lambda args: (seen.append(args), 0)[1])
-        monkeypatch.setattr("sys.stdin", _StdinMock("not-json {garbage"))
+        monkeypatch.setattr("sys.stdin", _StdinMock(raw))
         assert iw.main(["request-from-hook"]) == 0
         ns = seen[0]
         assert (ns.session_id, ns.cwd, ns.transcript_path, ns.stop_hook_active) == (
