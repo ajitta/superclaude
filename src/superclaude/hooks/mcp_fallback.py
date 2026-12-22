@@ -48,7 +48,8 @@ def _load_fallback_data() -> dict[str, dict[str, str]]:
         if not MCP_FALLBACK_FILE.exists():
             return {}
         data = json.loads(MCP_FALLBACK_FILE.read_text(encoding="utf-8"))
-    except (ValueError, OSError):  # JSONDecodeError and UnicodeDecodeError
+    except (ValueError, OSError, RecursionError):
+        # ValueError: JSONDecodeError and UnicodeDecodeError
         return {}
     if not isinstance(data, dict):
         return {}

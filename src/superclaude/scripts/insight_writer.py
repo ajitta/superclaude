@@ -92,16 +92,24 @@ def _now_iso() -> str:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    """Every parseable row in ``path``; a missing file or a bad line reads as nothing."""
+    """Every parseable row in ``path``; a missing file or a bad line reads as nothing.
+
+    A bad line is one that is not a JSON object: text that does not parse,
+    JSON nested deeper than the parser recurses, a bare list, string or null.
+    A byte that is not UTF-8 reads as U+FFFD, so one stray byte costs neither
+    its row nor the rows after it.
+    """
     if not path.exists():
         return []
     out: list[dict] = []
-    with path.open(encoding="utf-8") as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
-                out.append(json.loads(line))
-            except json.JSONDecodeError:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
                 continue
+            if isinstance(row, dict):
+                out.append(row)
     return out
 
 
@@ -283,7 +291,7 @@ def _harvest_ledger_file() -> Path:
 def _read_harvest_ledger() -> list[str]:
     try:
         data = json.loads(_harvest_ledger_file().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):  # ValueError: bad JSON or bytes
         return []
     uuids = data.get("uuids") if isinstance(data, dict) else None
     return [str(u) for u in uuids] if isinstance(uuids, list) else []
@@ -343,7 +351,7 @@ def cmd_harvest(args: argparse.Namespace) -> int:
         for raw in f:
             try:
                 rec = json.loads(raw)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 continue
             # Assistant records are scanned too. Harvesting user records alone
             # meant the only producer was the user typing INSIGHT: by hand, which
@@ -702,7 +710,7 @@ def _session_changed_code(session_id: str | None) -> bool:
         recorded = json.loads(
             _session_baseline_file(session_id).read_text(encoding="utf-8")
         ).get("fingerprint")
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, ValueError, RecursionError, AttributeError):
         recorded = None
     if not recorded:
         return bool(lines)
@@ -869,7 +877,7 @@ def main(argv: list[str] | None = None, prog: str = "insight_writer") -> int:
     ):
         try:
             data = json.loads(sys.stdin.read() or "{}")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             data = {}
         if not isinstance(data, dict):
             data = {}

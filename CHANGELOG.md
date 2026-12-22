@@ -8,6 +8,16 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 ## [Unreleased]
 
+### Changed
+
+- CI also runs the test suite on Python 3.15, the newest CPython release, next to 3.10 and 3.13; the package classifiers list 3.14 and 3.15.
+
+### Fixed
+
+- The Read guard (`file_size_guard`) and the prompt hook (`context_loader`) stay silent on a malformed hook payload: a `tool_input` that is not an object, a `file_path` or `prompt` that is not a string. Both used to exit 1 with a traceback. Every hook also treats JSON nested deeper than Python's parser recurses as input that is not JSON, instead of ending with a `RecursionError` traceback.
+- `superclaude insight list`, `stats`, `query`, `review` and `pending-count`, and the SessionStart pending-insight count, read an `insights.jsonl` or `insights.pending.jsonl` that holds a byte that is not UTF-8 (an editor saving another encoding, a torn write): the byte reads as U+FFFD, and a line that is not a JSON object is skipped. Each used to exit 1 with a `UnicodeDecodeError` traceback, at every session start for the hook.
+- A hook state file that cannot be decoded or parsed reads as empty instead of ending the hook with a traceback: the PR-status cache (`session_init`, at every session start on a feature branch), the harvest ledger and session baseline (`insight_writer`), and the circuit breaker's state (`loop_guard`), which now replaces such a file; before, the breaker stayed off until the file aged out.
+
 ## [4.35.0] - 2026-11-29
 
 ### Changed

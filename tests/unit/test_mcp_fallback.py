@@ -77,10 +77,15 @@ class TestMcpFallback:
         assert check_mcp_and_notify("tavily", "s") is None  # dedup restored
         assert json.loads(path.read_text(encoding="utf-8"))["other"] == {}
 
-    def test_undecodable_ledger_is_empty(self, temp_fallback_dir: Path):
+    @pytest.mark.parametrize(
+        "raw",
+        [b"\xff\xfe{", b"[" * 100_000 + b"]" * 100_000],
+        ids=["not-utf8", "nested-past-recursion-limit"],
+    )
+    def test_undecodable_ledger_is_empty(self, temp_fallback_dir: Path, raw: bytes):
         from superclaude.hooks.mcp_fallback import _load_fallback_data
 
-        (temp_fallback_dir / "mcp_fallbacks.json").write_bytes(b"\xff\xfe{")
+        (temp_fallback_dir / "mcp_fallbacks.json").write_bytes(raw)
 
         assert _load_fallback_data() == {}
 
@@ -220,15 +225,20 @@ class TestFallbackLedgerPruning:
 
         assert set(json.loads(path.read_text(encoding="utf-8"))["live"]) == {"tavily"}
 
-    def test_undecodable_ledger_is_left_alone(self, tmp_path, monkeypatch):
-        """A ledger that is not UTF-8 is skipped, not a traceback in context_reset."""
+    @pytest.mark.parametrize(
+        "raw",
+        [b'{"live": "\xff\xfe"}', b"[" * 100_000 + b"]" * 100_000],
+        ids=["not-utf8", "nested-past-recursion-limit"],
+    )
+    def test_undecodable_ledger_is_left_alone(self, tmp_path, monkeypatch, raw):
+        """A ledger that cannot be parsed is skipped, not a traceback in context_reset."""
         from superclaude.utils import prune_fallback_ledger
 
         path = self._ledger(tmp_path, monkeypatch, {})
-        path.write_bytes(b'{"live": "\xff\xfe"}')
+        path.write_bytes(raw)
 
         assert prune_fallback_ledger(session_id="live") is False
-        assert path.read_bytes() == b'{"live": "\xff\xfe"}'
+        assert path.read_bytes() == raw
 
     def test_emptied_session_is_removed(self, tmp_path, monkeypatch):
         from superclaude.utils import prune_fallback_ledger
