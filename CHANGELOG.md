@@ -8,6 +8,8 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 ## [Unreleased]
 
+## [4.35.1] - 2026-12-23
+
 ### Changed
 
 - CI also runs the test suite on Python 3.15, the newest CPython release, next to 3.10 and 3.13; the package classifiers list 3.14 and 3.15.
