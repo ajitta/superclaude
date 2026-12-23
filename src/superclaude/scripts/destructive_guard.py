@@ -9,11 +9,12 @@ the same runtime the other safety hooks already require — so it cannot fail op
 because an external tool is absent.
 
 The command is tokenized the way a POSIX shell reads it: quotes and backslashes
-are honored, bash's ``$'...'`` escapes are decoded, ``#`` comments are
-dropped, and the text is split into simple commands on unquoted ``;``,
-``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and newlines. Each simple command is judged by its words, so a quoted mention
-given to a printing command or git (``git commit -m "rm -rf /"``) passes, and
-a dangerous command cannot hide after ``;``, ``&&`` or on a second line.
+are honored, bash's ``$'...'`` escapes are decoded, ``#`` comments are dropped,
+and the text is split into simple commands on unquoted ``;``, ``&&``, ``||``,
+``|``, ``&``, ``(``, ``)`` and newlines. Each simple command is judged by its
+words, so a quoted mention given to a printing command or git
+(``git commit -m "rm -rf /"``) passes, and a dangerous command cannot hide
+after ``;``, ``&&`` or on a second line.
 ``$(...)``, backticks, ``sh -c '...'`` and ``eval`` bodies are judged too.
 Launchers that run the rest of their words as a command (``sudo``, ``env``,
 ``xargs``, ``nice``, ``timeout``, ``ssh host``, ``busybox``, ``setsid``,
@@ -782,7 +783,7 @@ def _push_verdict(args: list[str]) -> Verdict:
         deletes = delete or (len(spec) > 1 and spec[0] == ":")
         if not (force or plus or deletes):
             continue
-        dst = spec.split(":", 1)[1] if ":" in spec else spec
+        dst = spec.rsplit(":", 1)[-1]  # the source can hold one (`:/fix`)
         if dst.startswith(("refs/tags/", "tags/")):
             continue
         # git resolves `heads/main` and `refs/heads/main` to the branch too.
@@ -936,7 +937,8 @@ def _find_deletes_all(args: list[str]) -> bool:
             batch = end < n and args[end] == "+"  # `+` is always true
             k = end + 1
             name = command[0].rsplit("/", 1)[-1] if command else ""
-            if name == "rm" and any("{}" in w for w in command):
+            # `{}/node_modules` is a path below the file, not the file.
+            if name == "rm" and any(w.rstrip("/*") == "{}" for w in command):
                 if reach and word in ("-exec", "-execdir"):
                     raise _FindDeletesError
                 return _FIND_ALL
@@ -955,8 +957,11 @@ def _find_deletes_all(args: list[str]) -> bool:
         value = args[k] if k < n else ""
         if word in _FIND_PATTERNS:
             k += 1
-            few = value.strip(_FIND_PATTERNS[word]) or value.strip("/") == "?"
-            return _FIND_FEW if few else _FIND_ALL
+            # Only wildcards, and an open-ended one in the file name (not `??`).
+            last = value.rsplit("/", 1)[-1]
+            open_ended = "*" in last or "+" in last
+            wild = not value.strip(_FIND_PATTERNS[word])
+            return _FIND_ALL if wild and open_ended else _FIND_FEW
         if value != "-delete":  # else a word this module does not know has no value
             k += 1
         if word in ("-type", "-xtype"):

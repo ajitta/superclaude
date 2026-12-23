@@ -307,6 +307,15 @@ VERDICTS = [
     (r"find ~ -ok rm {} \;", "allow"),  # asks about each file
     ("find ~ -name '?*' -delete", "deny"),
     ("find ~ -name '?' -delete", "allow"),
+    ("find ~ -name '???' -delete", "allow"),
+    ("find ~ ! -name '??' -delete", "deny"),
+    ("find ~ -regex '.+' -delete", "deny"),
+    ("find ~ -regex '.*/..' -delete", "allow"),
+    (r"find ~ -type d -exec rm -rf {}/node_modules \;", "allow"),
+    (r"find ~ -type d -exec rm -rf {}/* \;", "deny"),
+    (r"find ~ \( -name a -or -name b \) -delete", "allow"),
+    (r"find ~ \( -type f , -name b \) -delete", "allow"),
+    (r"find ~ \( -name b , -type f \) -delete", "deny"),
     ("find ~ ! -empty -delete", "deny"),
     ("find ~ ! -type l -delete", "deny"),
     (r"find ~ ! \( -name a -o -name b \) -delete", "deny"),
@@ -343,6 +352,7 @@ VERDICTS = [
     ("git push -f origin tag v1:main", "deny"),  # refs/tags/v1:main
     ("git push --force origin tag v1:refs/heads/main", "deny"),
     ("git push -f origin tag v1", "allow"),
+    ("git push -f origin :/fix:main", "deny"),  # source `:/fix`
     ("git push origin tag v1:main", "allow"),  # a plain push, not forced
     ("git push origin :tags/$T", "allow"),
     # --- bash runs the lines before one it cannot read
