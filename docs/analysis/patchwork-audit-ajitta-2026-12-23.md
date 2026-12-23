@@ -213,3 +213,7 @@ def _find_exec_end(args: list[str], start: int) -> int:
 **증명**: 복사본에서 지정된 테스트 파일 셋, upgrade와 safety 파일, 고치기 전의 guard와 exclude 테스트가 모두 통과했다(1439 passed). guard 판정은 테스트 표 328개, `grid6.py` 명령 16,740개, 무작위 find 120,000개, 깨진 글 60,000개에서 다른 것이 0개다. 8단계의 출력과 파일은 `.gitignore`, 블록, 쓰기 실패를 섞은 112가지에서 같다.
 
 **확인하지 않은 것**: Windows, macOS, CI, 실제 세션의 훅. 범위 밖에서 본 것 하나: `rm -rf ${HOME:?not set}/`는 allow다. `_mask_shell_values`와 원인이 같다.
+
+## 반영
+
+I-1, I-2와 S-1부터 S-5까지 모두 적용했다. 범위 밖에서 본 `rm -rf ${HOME:?not set}/`는 v4.35.1과 같은 동작이라 이번에 고치지 않고 다음 라운드로 넘긴다.
