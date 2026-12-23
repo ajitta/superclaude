@@ -313,78 +313,26 @@ class TestInstallsInSeveralDirectories:
         assert remove_git_exclude(odd)[0]
         assert not has_exclude_block(odd)
 
+    # Hand-edited exclude files: `new(`/`)new` and `old(`/`)old` are the markers of
+    # the two generations, `.` and `pkg` an entry of the top level's block and of
+    # pkg/'s, and any other word is a line of the user's.
+    @pytest.mark.parametrize("root", ["", "pkg"])
     @pytest.mark.parametrize(
-        "markers",
+        "layout",
         [
-            "new( old( )old )new",
-            "old( new( )new )old",
-            "new( old( )new )old",
-            "new( old( new( )new mine )old",
-            "old( mine new( )old new( )new",
+            "u1 new( . old( . )old )new u2",
+            "u1 old( . new( . )new )old u2",
+            "u1 new( . old( . )new )old u2",
+            "u1 new( . old( . new( . )new mine )old u2",
+            "u1 old( . mine new( . )old new( . )new u2",
+            "u1 new( pkg old( )new mine )old u2",
+            "u1 old( pkg mine new( )old new( . )new u2",
+            "u1 new( mine new( . )new mine2 )new u2",  # a doubled marker
+            "u1 new( mine",  # no end marker
         ],
     )
-    def test_overlapping_blocks_leave_the_users_lines(
-        self, git_repo: Path, markers: str
-    ):
-        from superclaude.cli.install_git_exclude import (
-            _LEGACY_MARKER_PAIRS,
-            MARKER_END,
-            MARKER_START,
-            remove_git_exclude,
-        )
-
-        text = {
-            "new(": MARKER_START,
-            ")new": MARKER_END,
-            "old(": _LEGACY_MARKER_PAIRS[0][0],
-            ")old": _LEGACY_MARKER_PAIRS[0][1],
-        }
-        lines = ["u1"]
-        for marker in markers.split():
-            if marker == "mine":
-                lines.append("u-inside")
-            else:
-                lines += [text[marker], ".claude/.superclaude_hooks/"]
-        lines += ["u2", "u3", "u4 long"]
-        exclude = git_repo / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(exist_ok=True)
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        wanted = [line for line in lines if line.startswith("u")]
-        for _ in range(2):  # what is left must not pair up on a later run
-            assert remove_git_exclude(git_repo)[0]
-            kept = exclude.read_text(encoding="utf-8").splitlines()
-            assert [line for line in kept if line.startswith("u")] == wanted
-
-    @pytest.mark.parametrize("action", ["add", "remove"])
-    def test_a_block_overlapping_another_directorys_keeps_the_users_line(
-        self, git_repo: Path, action: str
-    ):
-        from superclaude.cli.install_git_exclude import (
-            _LEGACY_MARKER_PAIRS,
-            MARKER_END,
-            MARKER_START,
-            add_git_exclude,
-            remove_git_exclude,
-        )
-
-        old_start, old_end = _LEGACY_MARKER_PAIRS[0]
-        lines = ["a/", MARKER_START, "pkg/.claude/.superclaude_hooks/", old_start]
-        lines += [MARKER_END, "keep-me/", old_end, "z/"]
-        exclude = git_repo / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(exist_ok=True)
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        run = add_git_exclude if action == "add" else remove_git_exclude
-        assert run(git_repo)[0]
-
-        kept = exclude.read_text(encoding="utf-8").splitlines()
-        assert {"a/", "keep-me/", "z/"} <= set(kept)
-        assert "pkg/.claude/.superclaude_hooks/" in kept
-
-    @pytest.mark.parametrize("action", ["add", "remove"])
-    def test_a_tangle_of_blocks_and_stray_markers_keeps_the_users_lines(
-        self, git_repo: Path, action: str
+    def test_tangled_markers_leave_the_other_lines(
+        self, git_repo: Path, layout: str, root: str
     ):
         from superclaude.cli.install_git_exclude import (
             _LEGACY_MARKER_PAIRS,
@@ -395,23 +343,26 @@ class TestInstallsInSeveralDirectories:
             remove_git_exclude,
         )
 
-        old_start, old_end = _LEGACY_MARKER_PAIRS[0]
-        lines = ["a/", old_start, "pkg/.claude/.superclaude_hooks/", "keep-me/"]
-        lines += [MARKER_START, old_end, MARKER_START, ".claude/.superclaude_hooks/"]
-        lines += [MARKER_END, "z/"]
+        (git_repo / "pkg").mkdir()
+        entry = ".claude/.superclaude_hooks/"
+        text = {"new(": MARKER_START, ")new": MARKER_END, ".": entry}
+        text |= dict(zip(("old(", ")old"), _LEGACY_MARKER_PAIRS[0]))
+        text["pkg"] = f"pkg/{entry}"
+        own = text["pkg"] if root else entry
+
+        def others(content: str) -> list[str]:
+            lines = content.splitlines()
+            return [x for x in lines if not x.startswith("# ") and x != own]
+
+        before = "".join(text.get(word, word) + "\n" for word in layout.split())
         exclude = git_repo / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(exist_ok=True)
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        pkg = git_repo / "pkg"
-        pkg.mkdir()
+        exclude.write_text(before, encoding="utf-8")
 
-        run = add_git_exclude if action == "add" else remove_git_exclude
-        assert run(pkg)[0]
-
-        kept = exclude.read_text(encoding="utf-8").splitlines()
-        assert {"a/", "keep-me/", "z/"} <= set(kept)
-        assert has_exclude_block(git_repo)
-        assert has_exclude_block(pkg) is (action == "add")
+        # Twice: what the first run leaves must not pair up on the next one.
+        for run in (remove_git_exclude, add_git_exclude) * 2 + (remove_git_exclude,):
+            assert run(git_repo / root)[0]
+            assert has_exclude_block(git_repo / root) is (run is add_git_exclude)
+        assert others(exclude.read_text(encoding="utf-8")) == others(before)
 
     def test_a_line_the_user_added_inside_the_block_stays(self, git_repo: Path):
         from superclaude.cli.install_git_exclude import (
@@ -432,37 +383,6 @@ class TestInstallsInSeveralDirectories:
         assert "mine/" in kept.splitlines()
         assert ".claude/" not in kept and "CLAUDE.local.md" not in kept
 
-    def test_a_doubled_marker_does_not_pair_across_the_users_lines(
-        self, git_repo: Path
-    ):
-        """Neither at once nor on a later run, when one marker is left over."""
-        from superclaude.cli.install_git_exclude import (
-            MARKER_END,
-            MARKER_START,
-            add_git_exclude,
-            remove_git_exclude,
-        )
-
-        exclude = git_repo / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(exist_ok=True)
-        lines = ["u1", MARKER_START, "u2", MARKER_START, ".claude/.superclaude_hooks/"]
-        lines += [MARKER_END, "keep-me/", "*.secret", MARKER_END, "u3"]
-        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-        for _ in range(2):
-            assert remove_git_exclude(git_repo)[0]
-            assert add_git_exclude(git_repo, "local")[0]
-        assert remove_git_exclude(git_repo)[0]
-
-        kept = exclude.read_text(encoding="utf-8").splitlines()
-        assert [line for line in kept if line and not line.startswith("# ")] == [
-            "u1",
-            "u2",
-            "keep-me/",
-            "*.secret",
-            "u3",
-        ]
-
     def test_a_directory_name_with_a_unicode_line_separator(self, git_repo: Path):
         from superclaude.cli.install_git_exclude import (
             MARKER_START,
@@ -473,23 +393,6 @@ class TestInstallsInSeveralDirectories:
         prefix = "a\u2028b/"
         block = _build_block("local", prefix)
         assert MARKER_START not in _strip_block(block, prefix)[0]
-
-    def test_an_unterminated_marker_does_not_swallow_the_next_block(
-        self, git_repo: Path
-    ):
-        from superclaude.cli.install_git_exclude import (
-            MARKER_START,
-            add_git_exclude,
-            remove_git_exclude,
-        )
-
-        exclude = git_repo / ".git" / "info" / "exclude"
-        exclude.parent.mkdir(exist_ok=True)
-        exclude.write_text(f"{MARKER_START}\nmine/\n", encoding="utf-8")
-        assert add_git_exclude(git_repo, "local")[0]
-        assert remove_git_exclude(git_repo)[0]
-
-        assert "mine/" in exclude.read_text(encoding="utf-8")
 
 
 class TestAddLocalGitExclude:

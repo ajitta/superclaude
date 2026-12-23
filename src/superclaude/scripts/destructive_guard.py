@@ -53,15 +53,16 @@ Blocks (deny):
     ``git push --force origin master:release`` are allowed.
     ``--force-with-lease`` is not ``--force`` and is allowed.
   - ``git push`` that deletes ``main`` or ``master``: ``:main``, ``--delete``
-    or ``-d``. Deleting any other branch is allowed.
+    or ``-d``. Deleting any other named branch is allowed.
   - ``find`` on ``/`` or the home directory (the ``rm`` targets above) that
     reaches ``-delete`` or ``-exec rm`` with no test that narrows the files
     (``find / -delete``, ``find ~ -type f -delete``,
     ``find ~ ! -name keep -delete``, and ``find / -delete -name x``, since
     find evaluates left to right). ``find ~ -name .DS_Store -delete`` and
-    ``find ~ ! -newer stamp -delete`` are allowed: a time, size, owner or
-    permission test narrows whether or not it is negated. Files piped to another
-    command (``find / -print0 | xargs -0 rm``) are not judged.
+    ``find ~ ! -newer stamp -delete`` are allowed: a time, size, owner,
+    permission, link-count or ``-exec`` test narrows whether or not it is
+    negated. Files piped to another command (``find / -print0 | xargs -0 rm``)
+    are not judged.
 
 Asks:
   - a forced ``git push`` that names no branch (``git push --force``,
@@ -139,7 +140,7 @@ _WARN_REASON = (
     "Proceed only with explicit user confirmation."
 )
 
-_FORCE_PUSH_REASON = (
+_UNNAMED_BRANCH_REASON = (
     "CONFIRM: force push or branch deletion without a named branch — the "
     "branch comes from git's upstream setting or a shell value, and can be "
     "main or master. Name the branch (git push --force-with-lease origin "
@@ -225,9 +226,9 @@ _PASSIVE = frozenset(
 )  # fmt: skip
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # How a find expression word splits the files: of which kinds (`f`, `d`) its
-# true side can hold almost all, and of which its false side. Any word not
-# listed is a test that takes a value and picks a few files: its true side
-# narrows, its false side does not.
+# true side can hold almost all, and of which its false side. A word in none
+# of the tables below is a test that takes a value and picks a few files: its
+# true side narrows, its false side does not.
 _Kinds = frozenset[str]
 _Sides = tuple[_Kinds, _Kinds]
 _FIND_KINDS: _Kinds = frozenset("fd")
@@ -235,23 +236,28 @@ _FIND_NONE: _Kinds = frozenset()
 _FIND_ALL: _Sides = (_FIND_KINDS, _FIND_NONE)
 _FIND_FEW: _Sides = (_FIND_NONE, _FIND_KINDS)
 _FIND_SPLIT: _Sides = (_FIND_NONE, _FIND_NONE)  # either side is a choice
-_FIND_NO_VALUE = {
+# word: (how many values follow it, its sides)
+_FIND_WORDS: dict[str, tuple[int, _Sides]] = {
     **dict.fromkeys(
         (
             "-depth", "-d", "-xdev", "-mount", "-noleaf", "-daystart", "-follow",
             "-warn", "-nowarn", "-ignore_readdir_race", "-noignore_readdir_race",
             "-true", "-prune", "-print", "-print0", "-ls", "-readable", "-writable",
         ),
-        _FIND_ALL,
+        (0, _FIND_ALL),
     ),
     **dict.fromkeys(
-        ("-empty", "-nouser", "-nogroup", "-executable", "-false"), _FIND_FEW
+        ("-empty", "-nouser", "-nogroup", "-executable", "-false"), (0, _FIND_FEW)
     ),
-    "-quit": _FIND_SPLIT,
-}  # fmt: skip
-_FIND_ALL_VALUES = {
-    "-mindepth": 1, "-maxdepth": 1, "-regextype": 1, "-files0-from": 1,
-    "-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
+    "-quit": (0, _FIND_SPLIT),
+    **dict.fromkeys(
+        (
+            "-mindepth", "-maxdepth", "-regextype", "-files0-from",
+            "-printf", "-fprint", "-fprint0", "-fls",
+        ),
+        (1, _FIND_ALL),
+    ),
+    "-fprintf": (2, _FIND_ALL),
 }  # fmt: skip
 _FIND_COMPARES = re.compile(
     r"-(?:[aBcm]?newer|newer..|[aBcm](?:min|time)|used"
@@ -268,6 +274,7 @@ _FIND_LEAD = re.compile(r"-[HLPEXdsx]+|-O.*|--")
 _FIND_EXEC_ALWAYS = frozenset(
     {"echo", "printf", "ls", "chmod", "chown", "touch", "true"}
 )
+# The evaluator recurses once per group; deeper than this it only looks for -delete.
 _FIND_MAX_GROUPS = 50
 _HEREDOC_DELIM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _GIT_VALUE_OPTS = frozenset(
@@ -871,23 +878,23 @@ def _shell_c_script(args: list[str]) -> str | None:
     return args[k] if has_c and k < n else None
 
 
+def _find_exec_end(args: list[str], start: int) -> int:
+    """Index of the ``;`` or ``+`` ending the ``-exec`` command at ``start``."""
+    ends = (k for k in range(start, len(args)) if args[k] in (";", "+"))
+    return next(ends, len(args))
+
+
 def _find_exec_commands(args: list[str]) -> list[list[str]]:
     """The commands of ``find ... -exec CMD ... ;`` (or ``+``), in order."""
     commands: list[list[str]] = []
-    k, n = 0, len(args)
-    while k < n:
-        if args[k] in _FIND_EXEC:
-            end = k + 1
-            while end < n and args[end] not in (";", "+"):
-                end += 1
-            commands.append(args[k + 1 : end])
-            k = end
+    k = 0
+    while k < len(args):
         k += 1
+        if args[k - 1] in _FIND_EXEC:
+            end = _find_exec_end(args, k)
+            commands.append(args[k:end])
+            k = end + 1
     return commands
-
-
-class _FindDeletesError(Exception):
-    """A delete action that can reach almost every file."""
 
 
 def _find_deletes_all(args: list[str]) -> bool:
@@ -909,6 +916,7 @@ def _find_deletes_all(args: list[str]) -> bool:
         return False
     if args.count("(") > _FIND_MAX_GROUPS:
         return "-delete" in args
+    deletes_all = False
 
     def listed(reach: _Kinds) -> _Sides:
         nonlocal k
@@ -948,7 +956,7 @@ def _find_deletes_all(args: list[str]) -> bool:
         return (no, yes) if negate else (yes, no)
 
     def operand(reach: _Kinds) -> _Sides:
-        nonlocal k
+        nonlocal k, deletes_all
         word = args[k]
         k += 1
         if word == "(":
@@ -956,9 +964,7 @@ def _find_deletes_all(args: list[str]) -> bool:
             k += 1  # the closing parenthesis
             return sides
         if word in _FIND_EXEC:
-            end = k
-            while end < n and args[end] not in (";", "+"):
-                end += 1
+            end = _find_exec_end(args, k)
             command = _command_words(args[k:end])
             batch = end < n and args[end] == "+"  # `+` is always true
             k = end + 1
@@ -967,19 +973,18 @@ def _find_deletes_all(args: list[str]) -> bool:
             if name == "rm" and any(
                 w.removeprefix("./").rstrip("/*") == "{}" for w in command
             ):
-                if reach and word in ("-exec", "-execdir"):
-                    raise _FindDeletesError
+                if word in ("-exec", "-execdir"):  # -ok asks about each file
+                    deletes_all = deletes_all or bool(reach)
                 return _FIND_ALL
-            return _FIND_ALL if batch or name in _FIND_EXEC_ALWAYS else _FIND_SPLIT
+            always = batch or name in _FIND_EXEC_ALWAYS
+            return _FIND_ALL if always else _FIND_SPLIT
         if word == "-delete":
-            if reach:
-                raise _FindDeletesError
+            deletes_all = deletes_all or bool(reach)
             return _FIND_ALL
-        if word in _FIND_NO_VALUE:
-            return _FIND_NO_VALUE[word]
-        if word in _FIND_ALL_VALUES:
-            k += _FIND_ALL_VALUES[word]
-            return _FIND_ALL
+        if word in _FIND_WORDS:
+            values, sides = _FIND_WORDS[word]
+            k += values
+            return sides
         if not word.startswith("-"):
             return _FIND_ALL  # malformed; find refuses it
         value = args[k] if k < n else ""
@@ -996,13 +1001,10 @@ def _find_deletes_all(args: list[str]) -> bool:
             return (_FIND_KINDS & set(value), _FIND_KINDS - set(value))
         return _FIND_SPLIT if _FIND_COMPARES.fullmatch(word) else _FIND_FEW
 
-    try:
-        while k < n:
-            listed(_FIND_KINDS)
-            k += 1  # a stray `)`
-    except _FindDeletesError:
-        return True
-    return False
+    while k < n and not deletes_all:
+        listed(_FIND_KINDS)
+        k += 1  # a stray `)`
+    return deletes_all
 
 
 def _safety_net(args: list[str], depth: int) -> Verdict:
@@ -1149,7 +1151,7 @@ def _decide(command: object) -> tuple[Verdict, str]:
     if verdict == "deny":
         return "deny", _BLOCK_REASON
     if verdict == "ask":
-        return "ask", _FORCE_PUSH_REASON
+        return "ask", _UNNAMED_BRANCH_REASON
     if _WARN.search(command):
         return "ask", _WARN_REASON
     return "allow", ""

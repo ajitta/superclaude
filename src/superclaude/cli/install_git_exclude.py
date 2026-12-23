@@ -189,12 +189,13 @@ class _Block(NamedTuple):
     strays: List[int]  # start markers before it that no end marker closes
 
 
-def _find_blocks(content: str) -> List[_Block]:
-    """Every SC block, either marker generation.
+def _find_blocks(content: str, prefix: Optional[str] = None) -> List[_Block]:
+    """The SC blocks of ``prefix`` (unescaped; None: every one), either generation.
 
     A start marker with no end marker before the next start is not a block:
     the lines after it may be the user's.
     """
+    wanted = None if prefix is None else _escape_prefix(prefix)
     blocks: List[_Block] = []
     for start_marker, end_marker in _ALL_MARKER_PAIRS:
         pos = 0
@@ -206,8 +207,9 @@ def _find_blocks(content: str) -> List[_Block]:
             pos = end + len(end_marker)
             if starts:
                 start = starts.pop()
-                prefix = _block_prefix(content[start:end])
-                blocks.append(_Block(start, end, prefix, starts))
+                found = _block_prefix(content[start:end])
+                if wanted in (None, found):
+                    blocks.append(_Block(start, end, found, starts))
     return blocks
 
 
@@ -227,37 +229,25 @@ def _block_prefix(block: str) -> str:
 def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]:
     """Return (content without the SC blocks of ``prefix``, whether any was found).
 
-    ``prefix`` is the install root's path from the top level, unescaped; None
-    strips every block. Both marker generations are stripped, so upgrading
-    across the rename replaces the old block rather than appending a second
-    one beside it.
-
     Only lines superclaude writes are cut: the markers and the block's
     ``.claude/`` and ``CLAUDE.local.md`` patterns. In a file edited by hand,
     where markers can be doubled or blocks overlap, any other line may be the
     user's.
     """
-    wanted = None if prefix is None else _escape_prefix(prefix)
-    had_any = False
-    while blocks := [
-        block
-        for block in _find_blocks(content)
-        if wanted is None or block.prefix == wanted
-    ]:
-        had_any = True
-        ours = set()
-        for block in blocks:
-            # A stray start marker would pair with a later end marker next time.
-            ours.update([*block.strays, block.start, block.end])
-            entries = (f"{block.prefix}.claude/", f"{block.prefix}CLAUDE.local.md")
-            pos = block.start
-            for line in content[block.start : block.end].split("\n"):
-                if line.startswith(entries):
-                    ours.add(pos)
-                pos += len(line) + 1
-        for pos in sorted(ours, reverse=True):  # from the end, so offsets hold
-            content = _cut_line(content, pos)
-    return content, had_any
+    blocks = _find_blocks(content, prefix)
+    ours = set()
+    for block in blocks:
+        # A stray start marker would pair with a later end marker next time.
+        ours.update([*block.strays, block.start, block.end])
+        entries = (f"{block.prefix}.claude/", f"{block.prefix}CLAUDE.local.md")
+        pos = block.start
+        for line in content[block.start : block.end].split("\n"):
+            if line.startswith(entries):
+                ours.add(pos)
+            pos += len(line) + 1
+    for pos in sorted(ours, reverse=True):  # from the end, so offsets hold
+        content = _cut_line(content, pos)
+    return content, bool(blocks)
 
 
 def _cut_line(content: str, start: int) -> str:
@@ -275,11 +265,10 @@ def _holds_local_block(content: str, prefix: str) -> bool:
     a subdirectory), under either marker generation; the legacy marker text
     says "(local scope)" for both scopes.
     """
-    wanted = _escape_prefix(prefix)
+    entry = f"{_escape_prefix(prefix)}CLAUDE.local.md"
     return any(
-        block.prefix == wanted
-        and f"{wanted}CLAUDE.local.md" in content[block.start : block.end].split("\n")
-        for block in _find_blocks(content)
+        entry in content[block.start : block.end].split("\n")
+        for block in _find_blocks(content, prefix)
     )
 
 
@@ -389,7 +378,7 @@ def has_exclude_block(project_root: Path) -> bool:
         return False
     exclude_file, prefix = resolved
     try:
-        return _strip_block(_read_lines_lf(exclude_file)[0], prefix)[1]
+        return bool(_find_blocks(_read_lines_lf(exclude_file)[0], prefix))
     except (OSError, UnicodeDecodeError):
         return False
 
@@ -408,34 +397,34 @@ def exclude_problem(project_root: Path) -> Optional[str]:
     return _encoding_problem(exclude_file) or _read_only_problem(exclude_file)
 
 
-def _migrate_legacy_gitignore(project_root: Path) -> Optional[str]:
-    """Remove SC block from legacy ``.gitignore`` if present.
+def _migrate_legacy_gitignore(project_root: Path) -> Tuple[bool, str]:
+    """Remove the SC block from a legacy ``.gitignore``, if it holds one.
 
-    Returns a status message when migration was performed (or attempted
-    and failed), ``None`` when no legacy block was found.
+    Returns (False when a block is there and could not be removed, message);
+    the message is ``""`` when there was nothing to do.
     """
     gitignore = project_root / ".gitignore"
     if not gitignore.exists():
-        return None
+        return True, ""
     if problem := legacy_gitignore_problem(project_root):
-        return f"⚠️  {problem}"
+        return False, f"⚠️  {problem}"
     try:
         existing, newline = _read_lines_lf(gitignore)
     except UnicodeDecodeError:
-        return None  # another encoding, and no block in it
+        return True, ""  # another encoding, and no block in it
     except OSError as e:
-        return f"⚠️  Could not read legacy {gitignore}: {e}"
+        return True, f"⚠️  Could not read legacy {gitignore}: {e}"
     stripped, had_block = _strip_block(existing)
     if not had_block:
-        return None
+        return True, ""
     try:
         if stripped.strip():
             _write_lines(gitignore, stripped, newline)
         else:
             gitignore.unlink()
-        return f"Migrated legacy SC block out of {gitignore}"
+        return True, f"Migrated legacy SC block out of {gitignore}"
     except OSError as e:
-        return f"⚠️  Failed to migrate legacy {gitignore}: {e}"
+        return False, f"⚠️  Failed to migrate legacy {gitignore}: {e}"
 
 
 def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str]:
@@ -464,8 +453,8 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
         return False, problem
 
     messages: List[str] = []
-    legacy_msg = _migrate_legacy_gitignore(project_root)
-    if legacy_msg is not None:
+    _, legacy_msg = _migrate_legacy_gitignore(project_root)
+    if legacy_msg:
         messages.append(legacy_msg)
 
     block = _build_block(scope, prefix)
@@ -515,12 +504,12 @@ def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
     stripped) — git's default template comments and any user content
     remain intact.
     """
-    legacy_msg = None
+    legacy_ok, legacy_msg = True, ""
     if not legacy_gitignore_problem(project_root):
-        legacy_msg = _migrate_legacy_gitignore(project_root)
+        legacy_ok, legacy_msg = _migrate_legacy_gitignore(project_root)
 
     def report(ok: bool, text: str) -> Tuple[bool, str]:
-        return ok, "; ".join(filter(None, (text, legacy_msg)))
+        return ok and legacy_ok, "; ".join(filter(None, (text, legacy_msg)))
 
     def nothing_here(text: str) -> Tuple[bool, str]:
         return report(True, "" if legacy_msg else text)

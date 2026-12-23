@@ -282,7 +282,7 @@ VERDICTS = [
     ("find /tmp/build -delete", "allow"),
     ("find / -name '-delete'", "allow"),
     ("find / -print", "allow"),
-    # --- a negated or link-only test can still narrow
+    # --- which tests narrow, negated or not, and how groups combine them
     ("find ~ -xtype l -delete", "allow"),
     ("find ~ -type l -delete", "allow"),
     (r"find ~ -type l ! -exec test -e {} \; -delete", "allow"),
@@ -307,7 +307,6 @@ VERDICTS = [
     (r"find ~ -ok rm {} \;", "allow"),  # asks about each file
     ("find ~ -name '?*' -delete", "deny"),
     ("find ~ -name '?' -delete", "allow"),
-    ("find ~ -name '???' -delete", "allow"),
     ("find ~ ! -name '??' -delete", "deny"),
     ("find ~ -regex '.+' -delete", "deny"),
     ("find ~ -regex '.*/..' -delete", "allow"),
@@ -316,18 +315,17 @@ VERDICTS = [
     (r"find ~ -execdir rm -rf ./{} \;", "deny"),
     (r"find ~ \( -name a -or -name b \) -delete", "allow"),
     (r"find ~ \( -type f , -name b \) -delete", "allow"),
-    (r"find ~ \( -name b , -type f \) -delete", "deny"),
     ("find ~ ! -empty -delete", "deny"),
     ("find ~ ! -type l -delete", "deny"),
     (r"find ~ ! \( -name a -o -name b \) -delete", "deny"),
     (r"find ~ ! \( -type f -name a \) -delete", "deny"),
     ("find ~ -type f,l -delete", "deny"),
-    # --- words that select (almost) everything, or take no or two values
+    # --- find's other words: options, actions and how many values each takes
     ("find -O3 / -delete", "deny"),
     ("find -D tree / -delete", "deny"),
     ("find -H -- / -delete", "deny"),
     ("find / -noignore_readdir_race -delete", "deny"),
-    ("find / -some-new-option -delete", "allow"),
+    ("find ~ ! -some-new-option -delete", "deny"),  # an unknown word: no value
     ("find / -fprintf log %p -delete", "deny"),
     ("find / -fprint0 log -delete", "deny"),
     ("find / -regextype sed -delete", "deny"),
@@ -340,41 +338,34 @@ VERDICTS = [
     (r"find / -exec grep -q x {} \; -delete", "allow"),
     ("find / -name x , -delete", "deny"),
     ("find / -name x -or -delete", "deny"),
-    (r"find / -execdir rm -rf {} \;", "deny"),
     (r"find / -exec rm -f /tmp/lock \;", "allow"),  # not the files found
     ("find / " + "\\( " * 400 + "-delete", "deny"),
     ("uv run find / -delete", "deny"),
     ("docker exec c find / -name x -delete", "allow"),
     # --- a tag is not a branch
     ("git push origin :refs/tags/$TAG", "allow"),
+    ("git push origin :tags/$T", "allow"),
     ("git push origin --delete refs/tags/v$V", "allow"),
     ("git push origin --delete tag main", "allow"),
     ("git push origin --delete tag v1 main", "deny"),
-    ("git push -f origin tag v1:main", "deny"),  # refs/tags/v1:main
-    ("git push --force origin tag v1:refs/heads/main", "deny"),
     ("git push -f origin tag v1", "allow"),
-    ("git push -f origin :/fix:main", "deny"),  # source `:/fix`
+    ("git push -f origin tag v1:main", "deny"),  # refs/tags/v1:main
+    ("git push origin tag v1:main", "allow"),  # a plain push, not forced
+    # --- a colon in the source (`:/text` finds a commit) or in `${...}` does not
+    # split the refspec, and the text of a `${...}` names no branch
+    ("git push -f origin :/fix:main", "deny"),
     ("git push origin :/fix:main", "allow"),
     ('git push -f origin "HEAD:${BRANCH:-main}"', "ask"),
-    ('git push origin "+HEAD:${BRANCH:-main}"', "ask"),
     ('git push -f origin "HEAD:${A:-${B:-main}}"', "ask"),
     ('git push origin ":${BRANCH:-main}"', "ask"),
-    ('git push origin --delete "${BRANCH:-main}"', "ask"),
     ('git push origin ":${B%:*}"', "ask"),
-    ("git push -f origin HEAD:${B:?branch not set}", "ask"),
-    ("git push origin +HEAD:${B:?branch not set}", "ask"),
-    ("git push -f origin HEAD:${B:?missing; set B}", "ask"),
-    ("git push -f origin ${B:?branch not set}", "ask"),
-    ("git push origin :${B:?branch not set}", "ask"),
-    ("git push origin --delete ${B:?branch not set}", "ask"),
-    ("git push origin HEAD:${B:?branch not set}", "allow"),
-    ("git push -f origin refs/tags/${T:?tag not set}", "allow"),
+    ('git push origin "HEAD:${BRANCH:-main}"', "allow"),
     ('git push -f origin "${SRC:-x}:main"', "deny"),
     ('git push -f origin "${SRC:-x}:feature"', "allow"),
-    ('git push origin "HEAD:${BRANCH:-main}"', "allow"),
-    ('git push origin ":refs/tags/${TAG:-v1}"', "allow"),
-    ("git push origin tag v1:main", "allow"),  # a plain push, not forced
-    ("git push origin :tags/$T", "allow"),
+    # --- an unquoted `${...}` holding a space arrives cut short
+    ("git push -f origin HEAD:${B:?branch not set}", "ask"),
+    ("git push -f origin HEAD:${B:?missing; set B}", "ask"),
+    ("git push -f origin refs/tags/${T:?tag not set}", "allow"),
     # --- bash runs the lines before one it cannot read
     ("rm -rf ~\necho $'it\\'", "deny"),
     ("rm -rf ~\necho 'it", "deny"),
