@@ -382,6 +382,56 @@ class TestInstallsInSeveralDirectories:
         assert {"a/", "keep-me/", "z/"} <= set(kept)
         assert "pkg/.claude/.superclaude_hooks/" in kept
 
+    @pytest.mark.parametrize("action", ["add", "remove"])
+    def test_a_tangle_of_blocks_and_stray_markers_keeps_the_users_lines(
+        self, git_repo: Path, action: str
+    ):
+        from superclaude.cli.install_git_exclude import (
+            _LEGACY_MARKER_PAIRS,
+            MARKER_END,
+            MARKER_START,
+            add_git_exclude,
+            has_exclude_block,
+            remove_git_exclude,
+        )
+
+        old_start, old_end = _LEGACY_MARKER_PAIRS[0]
+        lines = ["a/", old_start, "pkg/.claude/.superclaude_hooks/", "keep-me/"]
+        lines += [MARKER_START, old_end, MARKER_START, ".claude/.superclaude_hooks/"]
+        lines += [MARKER_END, "z/"]
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        pkg = git_repo / "pkg"
+        pkg.mkdir()
+
+        run = add_git_exclude if action == "add" else remove_git_exclude
+        assert run(pkg)[0]
+
+        kept = exclude.read_text(encoding="utf-8").splitlines()
+        assert {"a/", "keep-me/", "z/"} <= set(kept)
+        assert has_exclude_block(git_repo)
+        assert has_exclude_block(pkg) is (action == "add")
+
+    def test_a_line_the_user_added_inside_the_block_stays(self, git_repo: Path):
+        from superclaude.cli.install_git_exclude import (
+            MARKER_END,
+            add_git_exclude,
+            remove_git_exclude,
+        )
+
+        exclude = git_repo / ".git" / "info" / "exclude"
+        assert add_git_exclude(git_repo, "local")[0]
+        text = exclude.read_text(encoding="utf-8")
+        exclude.write_text(text.replace(MARKER_END, "mine/\n" + MARKER_END), "utf-8")
+
+        assert add_git_exclude(git_repo, "local")[0]
+        assert remove_git_exclude(git_repo)[0]
+
+        kept = exclude.read_text(encoding="utf-8")
+        assert "mine/" in kept.splitlines()
+        assert ".claude/" not in kept and "CLAUDE.local.md" not in kept
+
     def test_a_doubled_marker_does_not_pair_across_the_users_lines(
         self, git_repo: Path
     ):

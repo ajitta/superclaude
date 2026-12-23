@@ -231,44 +231,41 @@ def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]
     strips every block. Both marker generations are stripped, so upgrading
     across the rename replaces the old block rather than appending a second
     one beside it.
+
+    Only lines superclaude writes are cut: the markers and the block's
+    ``.claude/`` and ``CLAUDE.local.md`` patterns. In a file edited by hand,
+    where markers can be doubled or blocks overlap, any other line may be the
+    user's.
     """
     wanted = None if prefix is None else _escape_prefix(prefix)
-    cuts: List[Tuple[int, int]] = []
-    taken: List[Tuple[int, int]] = []
-    for block in _find_blocks(content):
-        # In an edited file blocks can overlap. One that shares a marker with an
-        # earlier block loses its markers only: its other lines may be the user's.
-        # So do stray start markers, which would pair with a later end marker.
-        marks = [*block.strays, block.start, block.end]
-        if wanted is not None and block.prefix != wanted:
-            taken.append((block.start, block.end))
-        elif any(first <= mark <= last for first, last in taken for mark in marks[-2:]):
-            cuts.extend((mark, mark) for mark in marks)
-        else:
-            cuts.append((block.start, block.end))
-            cuts.extend((mark, mark) for mark in block.strays)
-            taken.append((marks[0], block.end))
-    # From the end, so offsets hold; a cut inside a larger one goes with it.
-    for start, end in sorted(cuts, reverse=True):
-        if not any(s < start and end < e for s, e in cuts):
-            content = _cut_block(content, start, end)
-    return content, bool(cuts)
+    had_any = False
+    while blocks := [
+        block
+        for block in _find_blocks(content)
+        if wanted is None or block.prefix == wanted
+    ]:
+        had_any = True
+        ours = set()
+        for block in blocks:
+            # A stray start marker would pair with a later end marker next time.
+            ours.update([*block.strays, block.start, block.end])
+            entries = (f"{block.prefix}.claude/", f"{block.prefix}CLAUDE.local.md")
+            pos = block.start
+            for line in content[block.start : block.end].split("\n"):
+                if line.startswith(entries):
+                    ours.add(pos)
+                pos += len(line) + 1
+        for pos in sorted(ours, reverse=True):  # from the end, so offsets hold
+            content = _cut_line(content, pos)
+    return content, had_any
 
 
-def _cut_block(content: str, start: int, end: int) -> str:
-    """``content`` without the block at ``start`` whose end marker is at ``end``."""
-    end_of_line = content.find("\n", end)
-    if end_of_line == -1:
-        end_of_line = len(content)
-    else:
-        end_of_line += 1
+def _cut_line(content: str, start: int) -> str:
+    """``content`` without the line at ``start`` and the blank lines above it."""
+    end_of_line = content.find("\n", start)
+    after = "" if end_of_line == -1 else content[end_of_line + 1 :]
     trimmed_before = content[:start].rstrip("\n")
-    after = content[end_of_line:]
-    if trimmed_before and after:
-        return trimmed_before + "\n" + after
-    if trimmed_before:
-        return trimmed_before + "\n"
-    return after
+    return f"{trimmed_before}\n{after}" if trimmed_before else after
 
 
 def _holds_local_block(content: str, prefix: str) -> bool:
