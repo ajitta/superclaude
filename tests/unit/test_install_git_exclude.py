@@ -217,6 +217,120 @@ class TestRepositorySubdirectoryInstall:
         assert not check["passed"], check
 
 
+class TestInstallsInSeveralDirectories:
+    """Each install directory of a clone keeps its own block in the one
+    ``info/exclude`` git reads."""
+
+    ROOTS = ("", "a", "b")
+
+    def _install(self, repo: Path) -> dict[str, Path]:
+        bases = {}
+        for name in self.ROOTS:
+            root = repo / name
+            root.mkdir(exist_ok=True)
+            bases[name] = TestRepositorySubdirectoryInstall._install_local(root)
+        return bases
+
+    @staticmethod
+    def _status(repo: Path) -> str:
+        return git("-C", str(repo), "status", "--porcelain").stdout
+
+    def test_a_later_install_keeps_the_earlier_ones_excluded(self, git_repo: Path):
+        from superclaude.cli.doctor import _check_git_exclude
+
+        bases = self._install(git_repo)
+
+        assert self._status(git_repo) == ""
+        for base in bases.values():
+            assert _check_git_exclude(base, "local")["passed"], base
+
+    def test_a_reinstall_replaces_only_its_own_block(self, git_repo: Path):
+        from superclaude.cli.install_git_exclude import MARKER_START, add_git_exclude
+
+        self._install(git_repo)
+        for name in self.ROOTS:
+            ok, message = add_git_exclude(git_repo / name, "local")
+            assert ok, message
+
+        exclude = git_repo / ".git" / "info" / "exclude"
+        text = exclude.read_text(encoding="utf-8")
+        assert text.count(MARKER_START) == len(self.ROOTS)
+        assert self._status(git_repo) == ""
+
+    @pytest.mark.parametrize("gone", ROOTS)
+    def test_removal_takes_only_its_own_block(self, git_repo: Path, gone: str):
+        from superclaude.cli.install_git_exclude import (
+            has_exclude_block,
+            remove_git_exclude,
+        )
+
+        self._install(git_repo)
+        ok, message = remove_git_exclude(git_repo / gone)
+
+        assert ok, message
+        for name in self.ROOTS:
+            assert has_exclude_block(git_repo / name) is (name != gone), name
+
+    def test_removing_every_install_restores_the_file(self, git_repo: Path):
+        from superclaude.cli.install_git_exclude import remove_git_exclude
+
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("# mine\nscratch/\n", encoding="utf-8")
+        self._install(git_repo)
+        for name in self.ROOTS:
+            ok, message = remove_git_exclude(git_repo / name)
+            assert ok, message
+
+        assert exclude.read_text(encoding="utf-8") == "# mine\nscratch/\n"
+
+    def test_a_project_install_elsewhere_gives_no_replaced_local_warning(
+        self, git_repo: Path
+    ):
+        from superclaude.cli.install_git_exclude import add_git_exclude
+
+        (git_repo / "a").mkdir()
+        assert add_git_exclude(git_repo, "local")[0]
+        _ok, elsewhere = add_git_exclude(git_repo / "a", "project")
+        _ok, in_place = add_git_exclude(git_repo, "project")
+
+        assert "replaced a local-scope block" not in elsewhere
+        assert "replaced a local-scope block" in in_place
+
+    def test_a_directory_name_with_glob_characters_matches_its_own_block(
+        self, git_repo: Path
+    ):
+        from superclaude.cli.install_git_exclude import (
+            has_exclude_block,
+            remove_git_exclude,
+        )
+
+        odd = git_repo / "#a[1]"
+        odd.mkdir()
+        TestRepositorySubdirectoryInstall._install_local(odd)
+        assert self._status(git_repo) == ""
+        assert has_exclude_block(odd)
+        assert remove_git_exclude(odd)[0]
+        assert not has_exclude_block(odd)
+
+    def test_an_unterminated_marker_does_not_swallow_the_next_block(
+        self, git_repo: Path
+    ):
+        from superclaude.cli.install_git_exclude import (
+            MARKER_START,
+            add_git_exclude,
+            remove_git_exclude,
+        )
+
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text(f"{MARKER_START}\nmine/\n", encoding="utf-8")
+        assert add_git_exclude(git_repo, "local")[0]
+        assert remove_git_exclude(git_repo)[0]
+
+        assert "mine/" in exclude.read_text(encoding="utf-8")
+
+
 class TestAddLocalGitExclude:
     def test_creates_block_in_empty_repo(self, git_repo: Path):
         from superclaude.cli.install_git_exclude import (

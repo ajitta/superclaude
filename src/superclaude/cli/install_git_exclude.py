@@ -32,15 +32,16 @@ Worktree support: when ``<root>/.git`` is a file (a worktree pointer), the
 block goes to the COMMON git directory's ``info/exclude`` — the one file git
 reads for every worktree of the clone. ``.git/worktrees/<name>/info/exclude``
 is never read (measured 2026-09-05, git 2.55: a pattern there leaves
-``check-ignore`` at exit 1), which is what this module wrote until then. One
-file per clone has consequences git's layout dictates: worktrees installed at
-the same scope write identical blocks (the patterns are relative), a sibling
-worktree installed at a DIFFERENT scope replaces the block — marker-keyed,
-last install wins, so a project-scope install in one worktree un-excludes a
-local-scope install in another — and a removal from any worktree un-excludes
-them all. The same holds for installs in different directories of one clone
-(the top level and ``pkg/``, say): each writes the block with its own path
-prefix, and the last one wins.
+``check-ignore`` at exit 1), which is what this module wrote until then.
+
+The file holds one block per install directory (the top level and ``pkg/``,
+say), told apart by the path prefix of its patterns: installing or removing
+one leaves the others alone. Worktrees share the block of the same directory,
+which git's layout dictates: installed at the same scope they write identical
+blocks (the patterns are relative), a sibling worktree installed at a
+DIFFERENT scope replaces the block — last install wins, so a project-scope
+install in one worktree un-excludes a local-scope install in another — and a
+removal from any worktree un-excludes them all.
 """
 
 import re
@@ -186,37 +187,54 @@ def _build_block(scope: str = "local", prefix: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
-def _strip_block(content: str) -> Tuple[str, bool]:
-    """Return (content without every SC block, whether any was found).
+def _find_blocks(content: str) -> List[Tuple[int, int, str]]:
+    """(start, end, pattern prefix) of every SC block, either marker generation.
 
-    Both marker generations are stripped, so upgrading across the rename
-    replaces the old block rather than appending a second one beside it.
-
-    Terminates because every removal is strictly shrinking: a pair only reports
-    a hit when both markers were found, and the marker lines themselves are
-    dropped. That is also why the caller needs no "strip failed silently" guard.
+    A start marker with no end marker before the next start is not a block:
+    the lines after it may be the user's.
     """
+    blocks: List[Tuple[int, int, str]] = []
+    for start_marker, end_marker in _ALL_MARKER_PAIRS:
+        pos = 0
+        while (end := content.find(end_marker, pos)) != -1:
+            start = content.rfind(start_marker, pos, end)
+            pos = end + len(end_marker)
+            if start != -1:
+                blocks.append((start, end, _block_prefix(content[start:end])))
+    return blocks
+
+
+def _block_prefix(block: str) -> str:
+    """The escaped path prefix ``_build_block`` gave this block's patterns.
+
+    Read off the runtime-state entry, which both scopes list. A block without
+    it predates the entry, and with it subdirectory installs: top level.
+    """
+    entry = _PROJECT_SCOPE_ENTRIES[0]
+    for line in block.splitlines():
+        if line.endswith(entry):
+            return line[: -len(entry)]
+    return ""
+
+
+def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]:
+    """Return (content without the SC blocks of ``prefix``, whether any was found).
+
+    ``prefix`` is the install root's path from the top level, unescaped; None
+    strips every block. Both marker generations are stripped, so upgrading
+    across the rename replaces the old block rather than appending a second
+    one beside it.
+    """
+    wanted = None if prefix is None else _escape_prefix(prefix)
     had_any = False
-    while True:
-        for start_marker, end_marker in _ALL_MARKER_PAIRS:
-            stripped, had = _strip_one_block(content, start_marker, end_marker)
-            if had:
-                content, had_any = stripped, True
-                break
-        else:
-            return content, had_any
+    for start, end, found in sorted(_find_blocks(content), reverse=True):
+        if wanted is None or found == wanted:
+            content, had_any = _cut_block(content, start, end), True
+    return content, had_any
 
 
-def _strip_one_block(
-    content: str, start_marker: str, end_marker: str
-) -> Tuple[str, bool]:
-    """Return (content_without_block, had_block) for one marker pair."""
-    start = content.find(start_marker)
-    if start == -1:
-        return content, False
-    end = content.find(end_marker, start)
-    if end == -1:
-        return content, False
+def _cut_block(content: str, start: int, end: int) -> str:
+    """``content`` without the block at ``start`` whose end marker is at ``end``."""
     end_of_line = content.find("\n", end)
     if end_of_line == -1:
         end_of_line = len(content)
@@ -225,28 +243,24 @@ def _strip_one_block(
     trimmed_before = content[:start].rstrip("\n")
     after = content[end_of_line:]
     if trimmed_before and after:
-        return trimmed_before + "\n" + after, True
+        return trimmed_before + "\n" + after
     if trimmed_before:
-        return trimmed_before + "\n", True
-    return after, True
+        return trimmed_before + "\n"
+    return after
 
 
-def _holds_local_block(content: str) -> bool:
-    """Whether an SC block in ``content`` was written by a local-scope install.
+def _holds_local_block(content: str, prefix: str) -> bool:
+    """Whether the SC block of ``prefix`` was written by a local-scope install.
 
     Only the local block lists ``CLAUDE.local.md`` (prefixed when installed in
     a subdirectory), under either marker generation; the legacy marker text
     says "(local scope)" for both scopes.
     """
-    for start_marker, end_marker in _ALL_MARKER_PAIRS:
-        start = content.find(start_marker)
-        end = content.find(end_marker, start) if start != -1 else -1
-        if end != -1 and any(
-            line == "CLAUDE.local.md" or line.endswith("/CLAUDE.local.md")
-            for line in content[start:end].splitlines()
-        ):
-            return True
-    return False
+    wanted = _escape_prefix(prefix)
+    return any(
+        found == wanted and f"{wanted}CLAUDE.local.md" in content[start:end].split("\n")
+        for start, end, found in _find_blocks(content)
+    )
 
 
 def _resolve_git_exclude_file(project_root: Path) -> Optional[Tuple[Path, str]]:
@@ -325,19 +339,19 @@ def has_legacy_gitignore_block(project_root: Path) -> bool:
     if not gitignore.exists():
         return False
     try:
-        return _has_any_marker(gitignore.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+        return _has_any_marker(gitignore.read_bytes().decode("utf-8", "replace"))
+    except OSError:
         return False
 
 
 def has_exclude_block(project_root: Path) -> bool:
-    """Whether an SC block exists in ``<root>/.git/info/exclude``."""
+    """Whether ``info/exclude`` holds the SC block of this install directory."""
     resolved = _resolve_git_exclude_file(project_root)
     if resolved is None or not resolved[0].exists():
         return False
-    exclude_file = resolved[0]
+    exclude_file, prefix = resolved
     try:
-        return _has_any_marker(exclude_file.read_text(encoding="utf-8"))
+        return _strip_block(_read_lines_lf(exclude_file)[0], prefix)[1]
     except (OSError, UnicodeDecodeError):
         return False
 
@@ -391,7 +405,7 @@ def _migrate_legacy_gitignore(project_root: Path) -> Optional[str]:
 def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str]:
     """Add/refresh the superclaude block in ``.git/info/exclude``.
 
-    Idempotent by marker: an existing block is replaced so subsequent
+    Idempotent: this directory's existing block is replaced so subsequent
     installs pick up newly shipped agents, and so switching scope in place
     replaces the block rather than stacking a second one.
 
@@ -425,8 +439,8 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
         newline = "\n"
         if exclude_file.exists():
             existing, newline = _read_lines_lf(exclude_file)
-            replaced_local = scope == "project" and _holds_local_block(existing)
-            stripped, had_block = _strip_block(existing)
+            replaced_local = scope == "project" and _holds_local_block(existing, prefix)
+            stripped, had_block = _strip_block(existing, prefix)
             base = stripped if had_block else existing
             separator = "" if base.endswith("\n") or not base else "\n"
             updated = base + separator + ("\n" if base else "") + block
@@ -457,7 +471,7 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
 
 
 def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
-    """Remove the superclaude block from ``.git/info/exclude``.
+    """Remove this directory's superclaude block from ``.git/info/exclude``.
 
     Also removes a legacy block from ``<root>/.gitignore`` if present.
     The exclude file itself is preserved (only the marker block is
@@ -475,7 +489,7 @@ def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
         if not messages:
             messages.append(_no_repository_message(project_root))
         return True, "; ".join(messages)
-    exclude_file = resolved[0]
+    exclude_file, prefix = resolved
 
     if not exclude_file.exists():
         if not messages:
@@ -491,7 +505,7 @@ def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
 
     try:
         existing, newline = _read_lines_lf(exclude_file)
-        stripped, had_block = _strip_block(existing)
+        stripped, had_block = _strip_block(existing, prefix)
         if not had_block:
             if not messages:
                 messages.append(f".git/info/exclude had no SC block: {exclude_file}")
