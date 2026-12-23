@@ -47,8 +47,8 @@ Blocks (deny):
   - ``git push`` that force-updates a ref whose destination is exactly
     ``main`` or ``master``: ``--force``/``-f`` (alone or bundled, as in ``-uf``)
     with a refspec landing there, or a ``+refspec`` landing there. The
-    destination is the part after ``:`` (the whole refspec when there is no
-    ``:``), with ``+``, ``refs/`` and ``heads/`` removed — so
+    destination is the part after the last ``:`` (the whole refspec when there
+    is none), with ``+``, ``refs/`` and ``heads/`` removed — so
     ``git push -f origin feature/main-fix`` and
     ``git push --force origin master:release`` are allowed.
     ``--force-with-lease`` is not ``--force`` and is allowed.
@@ -779,8 +779,9 @@ def _push_verdict(args: list[str]) -> Verdict:
             ref = "refs/tags/" + next(refs, "")
         plus = ref.startswith("+")
         spec = ref[1:] if plus else ref
-        # `:branch` deletes it; a bare `:` pushes matching branches.
-        deletes = delete or (len(spec) > 1 and spec[0] == ":")
+        # `:branch` deletes it; a bare `:` pushes matching branches, and
+        # `:/fix:branch` pushes the commit whose message matches `fix`.
+        deletes = delete or (len(spec) > 1 and spec.rfind(":") == 0)
         if not (force or plus or deletes):
             continue
         dst = spec.rsplit(":", 1)[-1]  # the source can hold one (`:/fix`)
@@ -938,7 +939,9 @@ def _find_deletes_all(args: list[str]) -> bool:
             k = end + 1
             name = command[0].rsplit("/", 1)[-1] if command else ""
             # `{}/node_modules` is a path below the file, not the file.
-            if name == "rm" and any(w.rstrip("/*") == "{}" for w in command):
+            if name == "rm" and any(
+                w.removeprefix("./").rstrip("/*") == "{}" for w in command
+            ):
                 if reach and word in ("-exec", "-execdir"):
                     raise _FindDeletesError
                 return _FIND_ALL
