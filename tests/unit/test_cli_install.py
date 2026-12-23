@@ -1202,6 +1202,41 @@ class TestUninstallCountsOnlyWhatItRemoved:
             assert "remove its superclaude block by hand" in preview
         assert gitignore.read_bytes() == before
 
+    def test_a_block_left_beside_a_removed_one_is_skipped(self, base):
+        assert install_all(base_path=base, force=True, scope="local")[0]
+        block = "# >>> superclaude >>>\n.claude/commands/sc/\n# <<< superclaude <<<\n"
+        (base.parent / ".gitignore").write_bytes(b"caf\xe9/\n" + block.encode())
+
+        _ok, preview = uninstall_all(base_path=base, scope="local", dry_run=True)
+        success, message = uninstall_all(base_path=base, scope="local")
+
+        assert success, message
+        for text in (preview, message):
+            by_hand = [line for line in text.splitlines() if "by hand" in line]
+            assert len(by_hand) == 1 and by_hand[0].startswith("⚠️"), text
+
+        def counts(text):
+            return re.search(r"Summary.*?: (\d+) .*?, (\d+) ", text).groups()
+
+        # The .gitignore block, the retired skills and the MCP servers.
+        assert counts(message)[1] == "3", message
+        assert counts(preview) == counts(message)
+
+    def test_a_block_that_could_not_be_rewritten_is_a_failure(self, base, monkeypatch):
+        import superclaude.cli.install_git_exclude as module
+
+        block = "# >>> superclaude >>>\n.claude/commands/sc/\n# <<< superclaude <<<\n"
+        (base.parent / ".gitignore").write_text("mine/\n" + block, encoding="utf-8")
+
+        def refuse(*_args):
+            raise PermissionError("no")
+
+        monkeypatch.setattr(module, "_write_lines", refuse)
+        success, message = uninstall_all(base_path=base, scope="local")
+
+        assert not success, message
+        assert "0 removed" in message and "1 failed" in message, message
+
 
 class TestHookCommandsCarryNoMachineBytes:
     """The registration is the same bytes on every machine, at every scope.

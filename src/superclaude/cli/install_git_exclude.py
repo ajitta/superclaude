@@ -47,7 +47,7 @@ removal from any worktree un-excludes them all.
 import re
 import subprocess
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, NamedTuple, Optional, Tuple
 
 from .install_paths import (
     COMPONENTS,
@@ -182,20 +182,32 @@ def _build_block(scope: str = "local", prefix: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
-def _find_blocks(content: str) -> List[Tuple[int, int, str]]:
-    """(start, end, pattern prefix) of every SC block, either marker generation.
+class _Block(NamedTuple):
+    start: int  # of the start marker
+    end: int  # of the end marker
+    prefix: str  # escaped, as its patterns carry it
+    strays: List[int]  # start markers before it that no end marker closes
+
+
+def _find_blocks(content: str) -> List[_Block]:
+    """Every SC block, either marker generation.
 
     A start marker with no end marker before the next start is not a block:
     the lines after it may be the user's.
     """
-    blocks: List[Tuple[int, int, str]] = []
+    blocks: List[_Block] = []
     for start_marker, end_marker in _ALL_MARKER_PAIRS:
         pos = 0
         while (end := content.find(end_marker, pos)) != -1:
-            start = content.rfind(start_marker, pos, end)
+            starts = [
+                pos + m.start()
+                for m in re.finditer(re.escape(start_marker), content[pos:end])
+            ]
             pos = end + len(end_marker)
-            if start != -1:
-                blocks.append((start, end, _block_prefix(content[start:end])))
+            if starts:
+                start = starts.pop()
+                prefix = _block_prefix(content[start:end])
+                blocks.append(_Block(start, end, prefix, starts))
     return blocks
 
 
@@ -221,15 +233,26 @@ def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]
     one beside it.
     """
     wanted = None if prefix is None else _escape_prefix(prefix)
-    had_any = False
-    while True:
-        # Searched again after each cut: blocks can overlap in an edited file.
-        for start, end, found in _find_blocks(content):
-            if wanted is None or found == wanted:
-                content, had_any = _cut_block(content, start, end), True
-                break
+    cuts: List[Tuple[int, int]] = []
+    taken: List[Tuple[int, int]] = []
+    for block in _find_blocks(content):
+        if wanted is not None and block.prefix != wanted:
+            continue
+        # In an edited file blocks can overlap. One that shares a marker with an
+        # earlier cut loses its markers only: its other lines may be the user's.
+        # So do stray start markers, which would pair with a later end marker.
+        marks = [*block.strays, block.start, block.end]
+        if any(first <= mark <= last for first, last in taken for mark in marks[-2:]):
+            cuts.extend((mark, mark) for mark in marks)
         else:
-            return content, had_any
+            cuts.append((block.start, block.end))
+            cuts.extend((mark, mark) for mark in block.strays)
+            taken.append((marks[0], block.end))
+    # From the end, so offsets hold; a cut inside a larger one goes with it.
+    for start, end in sorted(cuts, reverse=True):
+        if not any(s < start and end < e for s, e in cuts):
+            content = _cut_block(content, start, end)
+    return content, bool(cuts)
 
 
 def _cut_block(content: str, start: int, end: int) -> str:
@@ -257,8 +280,9 @@ def _holds_local_block(content: str, prefix: str) -> bool:
     """
     wanted = _escape_prefix(prefix)
     return any(
-        found == wanted and f"{wanted}CLAUDE.local.md" in content[start:end].split("\n")
-        for start, end, found in _find_blocks(content)
+        block.prefix == wanted
+        and f"{wanted}CLAUDE.local.md" in content[block.start : block.end].split("\n")
+        for block in _find_blocks(content)
     )
 
 
@@ -488,12 +512,15 @@ def add_git_exclude(project_root: Path, scope: str = "local") -> Tuple[bool, str
 def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
     """Remove this directory's superclaude block from ``.git/info/exclude``.
 
-    Also removes a legacy block from ``<root>/.gitignore`` if present.
+    Also removes a legacy block from ``<root>/.gitignore`` if present; one the
+    user has to remove (``legacy_gitignore_problem``) is the caller's to report.
     The exclude file itself is preserved (only the marker block is
     stripped) — git's default template comments and any user content
     remain intact.
     """
-    legacy_msg = _migrate_legacy_gitignore(project_root)
+    legacy_msg = None
+    if not legacy_gitignore_problem(project_root):
+        legacy_msg = _migrate_legacy_gitignore(project_root)
 
     def report(ok: bool, text: str) -> Tuple[bool, str]:
         return ok, "; ".join(filter(None, (text, legacy_msg)))

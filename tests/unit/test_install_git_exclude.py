@@ -315,7 +315,13 @@ class TestInstallsInSeveralDirectories:
 
     @pytest.mark.parametrize(
         "markers",
-        ["new( old( )old )new", "old( new( )new )old", "new( old( )new )old"],
+        [
+            "new( old( )old )new",
+            "old( new( )new )old",
+            "new( old( )new )old",
+            "new( old( new( )new mine )old",
+            "old( mine new( )old new( )new",
+        ],
     )
     def test_overlapping_blocks_leave_the_users_lines(
         self, git_repo: Path, markers: str
@@ -335,20 +341,50 @@ class TestInstallsInSeveralDirectories:
         }
         lines = ["u1"]
         for marker in markers.split():
-            lines += [text[marker], ".claude/.superclaude_hooks/"]
+            if marker == "mine":
+                lines.append("u-inside")
+            else:
+                lines += [text[marker], ".claude/.superclaude_hooks/"]
         lines += ["u2", "u3", "u4 long"]
         exclude = git_repo / ".git" / "info" / "exclude"
         exclude.parent.mkdir(exist_ok=True)
         exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+        wanted = [line for line in lines if line.startswith("u")]
+        for _ in range(2):  # what is left must not pair up on a later run
+            assert remove_git_exclude(git_repo)[0]
+            kept = exclude.read_text(encoding="utf-8").splitlines()
+            assert [line for line in kept if line.startswith("u")] == wanted
+
+    def test_a_doubled_marker_does_not_pair_across_the_users_lines(
+        self, git_repo: Path
+    ):
+        """Neither at once nor on a later run, when one marker is left over."""
+        from superclaude.cli.install_git_exclude import (
+            MARKER_END,
+            MARKER_START,
+            add_git_exclude,
+            remove_git_exclude,
+        )
+
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        lines = ["u1", MARKER_START, "u2", MARKER_START, ".claude/.superclaude_hooks/"]
+        lines += [MARKER_END, "keep-me/", "*.secret", MARKER_END, "u3"]
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        for _ in range(2):
+            assert remove_git_exclude(git_repo)[0]
+            assert add_git_exclude(git_repo, "local")[0]
         assert remove_git_exclude(git_repo)[0]
 
         kept = exclude.read_text(encoding="utf-8").splitlines()
-        assert [line for line in kept if line.startswith("u")] == [
+        assert [line for line in kept if line and not line.startswith("# ")] == [
             "u1",
             "u2",
+            "keep-me/",
+            "*.secret",
             "u3",
-            "u4 long",
         ]
 
     def test_a_directory_name_with_a_unicode_line_separator(self, git_repo: Path):
