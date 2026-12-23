@@ -356,6 +356,32 @@ class TestInstallsInSeveralDirectories:
             kept = exclude.read_text(encoding="utf-8").splitlines()
             assert [line for line in kept if line.startswith("u")] == wanted
 
+    @pytest.mark.parametrize("action", ["add", "remove"])
+    def test_a_block_overlapping_another_directorys_keeps_the_users_line(
+        self, git_repo: Path, action: str
+    ):
+        from superclaude.cli.install_git_exclude import (
+            _LEGACY_MARKER_PAIRS,
+            MARKER_END,
+            MARKER_START,
+            add_git_exclude,
+            remove_git_exclude,
+        )
+
+        old_start, old_end = _LEGACY_MARKER_PAIRS[0]
+        lines = ["a/", MARKER_START, "pkg/.claude/.superclaude_hooks/", old_start]
+        lines += [MARKER_END, "keep-me/", old_end, "z/"]
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        run = add_git_exclude if action == "add" else remove_git_exclude
+        assert run(git_repo)[0]
+
+        kept = exclude.read_text(encoding="utf-8").splitlines()
+        assert {"a/", "keep-me/", "z/"} <= set(kept)
+        assert "pkg/.claude/.superclaude_hooks/" in kept
+
     def test_a_doubled_marker_does_not_pair_across_the_users_lines(
         self, git_repo: Path
     ):

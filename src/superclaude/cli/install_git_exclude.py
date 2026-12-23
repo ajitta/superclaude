@@ -236,13 +236,13 @@ def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]
     cuts: List[Tuple[int, int]] = []
     taken: List[Tuple[int, int]] = []
     for block in _find_blocks(content):
-        if wanted is not None and block.prefix != wanted:
-            continue
         # In an edited file blocks can overlap. One that shares a marker with an
-        # earlier cut loses its markers only: its other lines may be the user's.
+        # earlier block loses its markers only: its other lines may be the user's.
         # So do stray start markers, which would pair with a later end marker.
         marks = [*block.strays, block.start, block.end]
-        if any(first <= mark <= last for first, last in taken for mark in marks[-2:]):
+        if wanted is not None and block.prefix != wanted:
+            taken.append((block.start, block.end))
+        elif any(first <= mark <= last for first, last in taken for mark in marks[-2:]):
             cuts.extend((mark, mark) for mark in marks)
         else:
             cuts.append((block.start, block.end))
