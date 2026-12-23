@@ -259,6 +259,25 @@ def _uninstall_shared_component(
         return 0, 0, 1, [f"❌ Failed to remove SC {label} from {target_dir}/: {e}"]
 
 
+def _count_sc_hooks(settings_file: Path) -> Tuple[int, str]:
+    """(superclaude hooks in the file, why there are none or ``""``).
+
+    Inner hooks, matching what the rest of the CLI calls a hook.
+    """
+    if not settings_file.exists():
+        return 0, f"No {settings_file.name} found"
+    hooks = _load_settings(settings_file).get("hooks")
+    if not hooks:
+        return 0, f"No hooks section in {settings_file.name}"
+    count = sum(
+        len(_split_entry(entry)[0])
+        for hook_array in hooks.values()
+        if isinstance(hook_array, list)
+        for entry in hook_array
+    )
+    return count, "" if count else f"No superclaude hooks in {settings_file.name}"
+
+
 def uninstall_all(
     base_path: Optional[Path] = None,
     scope: str = "user",
@@ -464,6 +483,7 @@ def uninstall_all(
             messages.append(
                 f"[DRY-RUN] Would remove: {len(retired)} agent(s) a release removed"
             )
+            removed += 1
         else:
             try:
                 for f in retired:
@@ -471,10 +491,10 @@ def uninstall_all(
                 messages.append(
                     f"✅ Removed: {len(retired)} agent(s) a release removed"
                 )
+                removed += 1
             except OSError as e:
                 messages.append(f"❌ Failed to remove retired agents: {e}")
                 failed += 1
-        removed += 1
 
     # 5. Remove .claude/hooks/hooks.json file
     hooks_json = base_path / "hooks" / "hooks.json"
@@ -549,34 +569,17 @@ def uninstall_all(
         messages.append(f"⏭️  Skipped: {filename} hooks (--keep-settings)")
         skipped += 1
     else:
-        if dry_run:
-            settings_file = base_path / filename
-            if settings_file.exists():
-                settings = _load_settings(settings_file)
-                if "hooks" in settings:
-                    # Inner hooks, matching what the rest of the CLI calls a
-                    # hook — counting entries under-reported what uninstall
-                    # actually removes.
-                    sc_hook_count = sum(
-                        len(_split_entry(entry)[0])
-                        for hook_array in settings["hooks"].values()
-                        if isinstance(hook_array, list)
-                        for entry in hook_array
-                    )
-                    if sc_hook_count > 0:
-                        messages.append(
-                            f"[DRY-RUN] Would remove {sc_hook_count} superclaude hooks from {filename}"
-                        )
-                        removed += 1
-                    else:
-                        messages.append(f"⏭️  No superclaude hooks in {filename}")
-                        skipped += 1
-                else:
-                    messages.append(f"⏭️  No hooks section in {filename}")
-                    skipped += 1
-            else:
-                messages.append(f"⏭️  No {filename} found")
-                skipped += 1
+        # Steps 6-8 ask first whether anything of superclaude's is there, so a
+        # run skips what its dry run skips and leaves the user's file unwritten.
+        sc_hook_count, absent = _count_sc_hooks(base_path / filename)
+        if absent:
+            messages.append(f"⏭️  {absent}")
+            skipped += 1
+        elif dry_run:
+            messages.append(
+                f"[DRY-RUN] Would remove {sc_hook_count} superclaude hooks from {filename}"
+            )
+            removed += 1
         else:
             success, msg = uninstall_hooks_from_settings(base_path, scope=scope)
             if success:
@@ -593,20 +596,17 @@ def uninstall_all(
         claude_md_target = base_path / "CLAUDE.md"
     claude_md_label = claude_md_target.name
 
-    if dry_run:
-        if claude_md_target.exists():
-            content = claude_md_target.read_text(encoding="utf-8")
-            if has_sc_import_line(content):
-                messages.append(
-                    f"[DRY-RUN] Would remove superclaude import from {claude_md_label}"
-                )
-                removed += 1
-            else:
-                messages.append(f"⏭️  No superclaude import in {claude_md_label}")
-                skipped += 1
-        else:
-            messages.append(f"⏭️  No {claude_md_label} found")
-            skipped += 1
+    if not claude_md_target.exists():
+        messages.append(f"⏭️  No {claude_md_label} found")
+        skipped += 1
+    elif not has_sc_import_line(claude_md_target.read_text(encoding="utf-8")):
+        messages.append(f"⏭️  No superclaude import in {claude_md_label}")
+        skipped += 1
+    elif dry_run:
+        messages.append(
+            f"[DRY-RUN] Would remove superclaude import from {claude_md_label}"
+        )
+        removed += 1
     else:
         success, msg = remove_claude_md_import(base_path, scope=scope)
         if success:
@@ -619,31 +619,27 @@ def uninstall_all(
     # 8. Remove the .git/info/exclude block for the scopes that write one
     #    (and migrate any legacy block from .gitignore for backward-compat)
     if scope in ("local", "project"):
+        from .install_git_exclude import (
+            has_exclude_block,
+            has_legacy_gitignore_block,
+            remove_git_exclude,
+        )
+
         project_root = base_path.parent
-        if dry_run:
-            from .install_git_exclude import (
-                has_exclude_block,
-                has_legacy_gitignore_block,
+        locations = []
+        if has_exclude_block(project_root):
+            locations.append(".git/info/exclude")
+        if has_legacy_gitignore_block(project_root):
+            locations.append(".gitignore (legacy)")
+        if not locations:
+            messages.append(f"⏭️  No SC block found in {project_root}")
+            skipped += 1
+        elif dry_run:
+            messages.append(
+                f"[DRY-RUN] Would remove SC block from {', '.join(locations)}"
             )
-
-            in_exclude = has_exclude_block(project_root)
-            in_legacy = has_legacy_gitignore_block(project_root)
-            if in_exclude or in_legacy:
-                locations = []
-                if in_exclude:
-                    locations.append(".git/info/exclude")
-                if in_legacy:
-                    locations.append(".gitignore (legacy)")
-                messages.append(
-                    f"[DRY-RUN] Would remove SC block from {', '.join(locations)}"
-                )
-                removed += 1
-            else:
-                messages.append(f"⏭️  No SC block found in {project_root}")
-                skipped += 1
+            removed += 1
         else:
-            from .install_git_exclude import remove_git_exclude
-
             gi_ok, gi_msg = remove_git_exclude(project_root)
             messages.append(f"{'✅' if gi_ok else '❌'} {gi_msg}")
             if gi_ok:

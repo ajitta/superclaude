@@ -25,6 +25,7 @@ from superclaude.cli.install_inventory import (
     list_installed_commands,
     uninstall_all,
 )
+from tests.conftest import init_git_repo
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "src" / "superclaude"
 
@@ -1112,6 +1113,49 @@ class TestUninstallKeepsTheUsersCommands:
         assert "[DRY-RUN] Would keep" in message
         assert "not shipped by SuperClaude" in message
         assert str(sc_dir / "mine.md") in message
+
+
+class TestUninstallCountsOnlyWhatItRemoved:
+    """A step that finds nothing of superclaude's is skipped, as in a dry run."""
+
+    @pytest.fixture
+    def base(self, tmp_path, isolated_git_config):
+        return init_git_repo(tmp_path / "repo") / ".claude"
+
+    @pytest.mark.parametrize("scope", ["user", "project", "local"])
+    def test_a_repeated_uninstall_removes_nothing(self, base, scope):
+        assert install_all(base_path=base, force=True, scope=scope)[0]
+        success, first = uninstall_all(base_path=base, scope=scope)
+        assert success, first
+        assert "Restart Claude Code" in first
+
+        success, again = uninstall_all(base_path=base, scope=scope)
+
+        assert success, again
+        assert "Summary: 0 removed" in again, again
+        assert "✅" not in again, again
+        assert "Restart Claude Code" not in again
+
+    @pytest.mark.parametrize("scope", ["user", "project", "local"])
+    def test_a_dry_run_announces_the_count_the_run_reports(self, base, scope):
+        assert install_all(base_path=base, force=True, scope=scope)[0]
+        _ok, preview = uninstall_all(base_path=base, scope=scope, dry_run=True)
+        _ok, real = uninstall_all(base_path=base, scope=scope)
+
+        def count(text):
+            return re.search(r"Summary.*?: (\d+) ", text).group(1)
+
+        assert count(preview) == count(real), f"{preview}\n{real}"
+
+    def test_a_legacy_gitignore_block_in_another_encoding_is_reported(self, base):
+        gitignore = base.parent / ".gitignore"
+        block = "# >>> superclaude >>>\n.claude/commands/sc/\n# <<< superclaude <<<\n"
+        gitignore.write_bytes(b"caf\xe9/\n" + block.encode("utf-8"))
+
+        success, message = uninstall_all(base_path=base, scope="local")
+
+        assert success, message
+        assert "remove its superclaude block by hand" in message
 
 
 class TestHookCommandsCarryNoMachineBytes:

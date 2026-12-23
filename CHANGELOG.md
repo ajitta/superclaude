@@ -8,6 +8,13 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 
 ## [Unreleased]
 
+### Fixed
+
+- Local installs in several directories of one repository (the top level and `pkg/`, say) all stay out of git: `.git/info/exclude` holds one superclaude block per install directory. Before, each install replaced the block of the last one, so git saw the earlier install's files as untracked, and uninstalling one removed the block of the other. Linked worktrees still share the block of the same directory.
+- The Bash guard (`destructive_guard`) blocks three forms it let through: deleting `main` or `master` on the remote (`git push origin :main`, `--delete`, `-d`); a `find` on `/` or the home directory that reaches `-delete` or `-exec rm` with no test narrowing it (`find / -delete`; `find ~ -name .DS_Store -delete` still passes); and commands written with bash's `$'...'` or `$"..."` quotes. Deleting a remote branch named only by a shell value (`git push origin --delete $BRANCH`) asks first; a headless session denies it.
+- `superclaude uninstall` counts and marks as removed only what it removed. Settings hooks, the CLAUDE file import and the git exclude block counted as removed when there was nothing to remove, so a second uninstall reported up to 3 removed and asked for a restart.
+- Upgrade: if you have local installs in more than one directory of a repository, run `superclaude install --force --scope local` in each one whose files git shows as untracked.
+
 ## [4.35.1] - 2026-12-23
 
 ### Changed
