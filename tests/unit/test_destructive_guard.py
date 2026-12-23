@@ -292,6 +292,21 @@ VERDICTS = [
     ("find ~ -mtime -30 -o -delete", "allow"),  # the same files
     (r"find ~ ! \( -mtime -30 -o -mmin -5 \) -delete", "allow"),
     ("find ~ ! ! -name x -delete", "allow"),
+    ("find ~ -type f ! -size -100M -delete", "allow"),
+    ("find ~ ! -user me -delete", "allow"),
+    ("find ~ ! -perm -u+r -delete", "allow"),
+    ("find ~ ! -type f ! -type d -delete", "allow"),
+    ("find ~ -type f -type d -delete", "allow"),  # no file is both
+    ("find ~ ! -type d -delete", "deny"),
+    ("find ~ -type d -delete", "deny"),
+    ("find ~ -xtype f -delete", "deny"),
+    (r"find ~ -name a \( -type f -delete \)", "allow"),
+    (r"find ~ \( -name a -or -type f \) -delete", "deny"),
+    (r"find ~ \( -name a , -type f \) -delete", "deny"),
+    (r"find ~ \( -type f -o -name a \) -name b -delete", "allow"),
+    (r"find ~ -ok rm {} \;", "allow"),  # asks about each file
+    ("find ~ -name '?*' -delete", "deny"),
+    ("find ~ -name '?' -delete", "allow"),
     ("find ~ ! -empty -delete", "deny"),
     ("find ~ ! -type l -delete", "deny"),
     (r"find ~ ! \( -name a -o -name b \) -delete", "deny"),
@@ -325,6 +340,11 @@ VERDICTS = [
     ("git push origin --delete refs/tags/v$V", "allow"),
     ("git push origin --delete tag main", "allow"),
     ("git push origin --delete tag v1 main", "deny"),
+    ("git push -f origin tag v1:main", "deny"),  # refs/tags/v1:main
+    ("git push --force origin tag v1:refs/heads/main", "deny"),
+    ("git push -f origin tag v1", "allow"),
+    ("git push origin tag v1:main", "allow"),  # a plain push, not forced
+    ("git push origin :tags/$T", "allow"),
     # --- bash runs the lines before one it cannot read
     ("rm -rf ~\necho $'it\\'", "deny"),
     ("rm -rf ~\necho 'it", "deny"),

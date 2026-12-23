@@ -10,9 +10,8 @@ because an external tool is absent.
 
 The command is tokenized the way a POSIX shell reads it: quotes and backslashes
 are honored, bash's ``$'...'`` escapes are decoded, ``#`` comments are
-dropped, and the text is split into simple
-commands on unquoted ``;``, ``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and
-newlines. Each simple command is judged by its words, so a quoted mention
+dropped, and the text is split into simple commands on unquoted ``;``,
+``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and newlines. Each simple command is judged by its words, so a quoted mention
 given to a printing command or git (``git commit -m "rm -rf /"``) passes, and
 a dangerous command cannot hide after ``;``, ``&&`` or on a second line.
 ``$(...)``, backticks, ``sh -c '...'`` and ``eval`` bodies are judged too.
@@ -21,8 +20,8 @@ Launchers that run the rest of their words as a command (``sudo``, ``env``,
 ``stdbuf``, ``watch``, ...) are stripped first, ``find ... -exec CMD ... ;``
 judges ``CMD`` and ``git rebase --exec CMD`` judges ``CMD``. For any other
 command that is not a printing or searching one (``echo``, ``grep``, ``cat``,
-``git``, ...), an ``rm`` or ``git`` word later on the line is judged as the
-start of an rm or git command (``uv run git push -f origin main``), and each
+``git``, ...), an ``rm``, ``git`` or ``find`` word later on the line is judged
+as the start of that command (``uv run git push -f origin main``), and each
 argument holding whitespace or ``;&|`` is judged as a command line of its own
 (the value of ``--opt=value``), because that command may run it through a
 shell (``ssh host 'rm -rf /'``, ``su -c``, ``docker exec c sh -c``,
@@ -33,8 +32,9 @@ with ``cat <<'EOF'`` pass; its ``$(...)`` still runs when the delimiter is
 unquoted. Any other receiver can run the body (``bash <<EOF``,
 ``python3 - <<EOF``, ``ssh host <<EOF``, ``cat <<EOF | sh``), so then the
 whole body is judged. A here-string (``bash <<< 'rm -rf /'``) is read the
-same way. A command with unbalanced quotes cannot be tokenized; it gets the
-pre-tokenizer regex verdict instead, which errs toward blocking.
+same way. Text with unbalanced quotes cannot be tokenized to its end: the
+commands before the break are judged, since bash runs those lines, and the
+whole text also gets the pre-tokenizer regex, which errs toward blocking.
 
 Blocks (deny):
   - ``rm`` with both a recursive flag (``-r``, ``-R``, ``--recursive``, in any
@@ -58,7 +58,8 @@ Blocks (deny):
     (``find / -delete``, ``find ~ -type f -delete``,
     ``find ~ ! -name keep -delete``, and ``find / -delete -name x``, since
     find evaluates left to right). ``find ~ -name .DS_Store -delete`` and
-    ``find ~ ! -newer stamp -delete`` are allowed. Files piped to another
+    ``find ~ ! -newer stamp -delete`` are allowed: a time, size, owner or
+    permission test narrows whether or not it is negated. Files piped to another
     command (``find / -print0 | xargs -0 rm``) are not judged.
 
 Asks:
@@ -222,12 +223,17 @@ _PASSIVE = frozenset(
     }
 )  # fmt: skip
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-# How a find expression word splits the files: (can its true side hold almost
-# every file, can its false side). Any word not listed is a test that takes a
-# value and picks a few files: its true side narrows, its false side does not.
-_FIND_ALL = (True, False)
-_FIND_FEW = (False, True)
-_FIND_SPLIT = (False, False)  # either side is a choice the user made
+# How a find expression word splits the files: of which kinds (`f`, `d`) its
+# true side can hold almost all, and of which its false side. Any word not
+# listed is a test that takes a value and picks a few files: its true side
+# narrows, its false side does not.
+_Kinds = frozenset[str]
+_Sides = tuple[_Kinds, _Kinds]
+_FIND_KINDS: _Kinds = frozenset("fd")
+_FIND_NONE: _Kinds = frozenset()
+_FIND_ALL: _Sides = (_FIND_KINDS, _FIND_NONE)
+_FIND_FEW: _Sides = (_FIND_NONE, _FIND_KINDS)
+_FIND_SPLIT: _Sides = (_FIND_NONE, _FIND_NONE)  # either side is a choice
 _FIND_NO_VALUE = {
     **dict.fromkeys(
         (
@@ -246,12 +252,15 @@ _FIND_ALL_VALUES = {
     "-mindepth": 1, "-maxdepth": 1, "-regextype": 1, "-files0-from": 1,
     "-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
 }  # fmt: skip
-_FIND_TIME = re.compile(r"-(?:[aBcm]?newer|newer..|[aBcm](?:min|time)|used)")
+_FIND_COMPARES = re.compile(
+    r"-(?:[aBcm]?newer|newer..|[aBcm](?:min|time)|used"
+    r"|size|user|group|uid|gid|perm|links)"
+)
 _FIND_PATTERNS = {
     **dict.fromkeys(
-        ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"), "*/"
+        ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"), "*/?"
     ),
-    **dict.fromkeys(("-regex", "-iregex"), "^.*/$"),
+    **dict.fromkeys(("-regex", "-iregex"), "^.*+/$"),
 }
 _FIND_LEAD = re.compile(r"-[HLPEXdsx]+|-O.*|--")
 # Commands that succeed on (almost) any file, so `-exec` of one is no test.
@@ -765,9 +774,8 @@ def _push_verdict(args: list[str]) -> Verdict:
     verdict: Verdict = "ask" if mirror else "allow"
     refs = iter(refspecs)
     for ref in refs:
-        if ref == "tag":  # `tag v1` is refs/tags/v1
-            next(refs, None)
-            continue
+        if ref == "tag":  # git reads `tag X` as `refs/tags/X`
+            ref = "refs/tags/" + next(refs, "")
         plus = ref.startswith("+")
         spec = ref[1:] if plus else ref
         # `:branch` deletes it; a bare `:` pushes matching branches.
@@ -775,7 +783,7 @@ def _push_verdict(args: list[str]) -> Verdict:
         if not (force or plus or deletes):
             continue
         dst = spec.split(":", 1)[1] if ":" in spec else spec
-        if dst.startswith("refs/tags/"):
+        if dst.startswith(("refs/tags/", "tags/")):
             continue
         # git resolves `heads/main` and `refs/heads/main` to the branch too.
         dst = dst.removeprefix("refs/").removeprefix("heads/")
@@ -859,9 +867,10 @@ def _find_deletes_all(args: list[str]) -> bool:
     """True when ``find`` on root or home deletes with nothing narrowing it.
 
     Walks the expression as find evaluates it, left to right, keeping for each
-    part whether its true side and its false side can hold almost every file.
-    AND hands its true side on, ``-o`` its false side, ``!`` swaps the two and
-    ``,`` starts over.
+    part the kinds of file (``_FIND_KINDS``) of which its true side, and its
+    false side, can hold almost all. AND hands its true side on, ``-o`` its
+    false side, ``!`` swaps the two and ``,`` starts over; ``reach`` is what
+    is handed to a part.
     """
     k, n = 0, len(args)
     while k < n and (args[k] == "-D" or _FIND_LEAD.fullmatch(args[k])):
@@ -874,49 +883,49 @@ def _find_deletes_all(args: list[str]) -> bool:
     if args.count("(") > _FIND_MAX_GROUPS:
         return "-delete" in args
 
-    def listed(all_files: bool) -> tuple[bool, bool]:
+    def listed(reach: _Kinds) -> _Sides:
         nonlocal k
-        sides = either(all_files)
+        sides = either(reach)
         while k < n and args[k] == ",":
             k += 1
-            sides = either(all_files)
+            sides = either(reach)
         return sides
 
-    def either(all_files: bool) -> tuple[bool, bool]:
+    def either(reach: _Kinds) -> _Sides:
         nonlocal k
-        yes, no = both(all_files)
+        yes, no = both(reach)
         while k < n and args[k] in ("-o", "-or"):
             k += 1
-            right_yes, right_no = both(all_files and no)
-            yes, no = yes or right_yes, no and right_no
+            right_yes, right_no = both(reach & no)
+            yes, no = yes | right_yes, no & right_no
         return yes, no
 
-    def both(all_files: bool) -> tuple[bool, bool]:
+    def both(reach: _Kinds) -> _Sides:
         nonlocal k
         yes, no = _FIND_ALL
         while k < n and args[k] not in (")", "-o", "-or", ","):
             if args[k] in ("-a", "-and"):
                 k += 1
                 continue
-            right_yes, right_no = primary(all_files and yes)
-            yes, no = yes and right_yes, no or right_no
+            right_yes, right_no = primary(reach & yes)
+            yes, no = yes & right_yes, no | right_no
         return yes, no
 
-    def primary(all_files: bool) -> tuple[bool, bool]:
+    def primary(reach: _Kinds) -> _Sides:
         nonlocal k
         negate = False
         while k < n and args[k] in ("!", "-not"):
             negate = not negate
             k += 1
-        yes, no = operand(all_files) if k < n else _FIND_ALL
+        yes, no = operand(reach) if k < n else _FIND_ALL
         return (no, yes) if negate else (yes, no)
 
-    def operand(all_files: bool) -> tuple[bool, bool]:
+    def operand(reach: _Kinds) -> _Sides:
         nonlocal k
         word = args[k]
         k += 1
         if word == "(":
-            sides = listed(all_files)
+            sides = listed(reach)
             k += 1  # the closing parenthesis
             return sides
         if word in _FIND_EXEC:
@@ -928,12 +937,12 @@ def _find_deletes_all(args: list[str]) -> bool:
             k = end + 1
             name = command[0].rsplit("/", 1)[-1] if command else ""
             if name == "rm" and any("{}" in w for w in command):
-                if all_files and word in ("-exec", "-execdir"):
+                if reach and word in ("-exec", "-execdir"):
                     raise _FindDeletesError
                 return _FIND_ALL
             return _FIND_ALL if batch or name in _FIND_EXEC_ALWAYS else _FIND_SPLIT
         if word == "-delete":
-            if all_files:
+            if reach:
                 raise _FindDeletesError
             return _FIND_ALL
         if word in _FIND_NO_VALUE:
@@ -946,16 +955,17 @@ def _find_deletes_all(args: list[str]) -> bool:
         value = args[k] if k < n else ""
         if word in _FIND_PATTERNS:
             k += 1
-            return _FIND_FEW if value.strip(_FIND_PATTERNS[word]) else _FIND_ALL
+            few = value.strip(_FIND_PATTERNS[word]) or value.strip("/") == "?"
+            return _FIND_FEW if few else _FIND_ALL
         if value != "-delete":  # else a word this module does not know has no value
             k += 1
         if word in ("-type", "-xtype"):
-            return ("f" in value or "d" in value, True)
-        return _FIND_SPLIT if _FIND_TIME.fullmatch(word) else _FIND_FEW
+            return (_FIND_KINDS & set(value), _FIND_KINDS - set(value))
+        return _FIND_SPLIT if _FIND_COMPARES.fullmatch(word) else _FIND_FEW
 
     try:
         while k < n:
-            listed(True)
+            listed(_FIND_KINDS)
             k += 1  # a stray `)`
     except _FindDeletesError:
         return True
