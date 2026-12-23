@@ -9,7 +9,8 @@ the same runtime the other safety hooks already require — so it cannot fail op
 because an external tool is absent.
 
 The command is tokenized the way a POSIX shell reads it: quotes and backslashes
-are honored, ``#`` comments are dropped, and the text is split into simple
+are honored, bash's ``$'...'`` escapes are decoded, ``#`` comments are
+dropped, and the text is split into simple
 commands on unquoted ``;``, ``&&``, ``||``, ``|``, ``&``, ``(``, ``)`` and
 newlines. Each simple command is judged by its words, so a quoted mention
 given to a printing command or git (``git commit -m "rm -rf /"``) passes, and
@@ -50,13 +51,20 @@ Blocks (deny):
     ``git push -f origin feature/main-fix`` and
     ``git push --force origin master:release`` are allowed.
     ``--force-with-lease`` is not ``--force`` and is allowed.
+  - ``git push`` that deletes ``main`` or ``master``: ``:main``, ``--delete``
+    or ``-d``. Deleting any other branch is allowed.
+  - ``find`` on ``/`` or the home directory (the ``rm`` targets above) that
+    reaches ``-delete`` or ``-exec rm`` with no test that narrows the files
+    (``find / -delete``, ``find ~ -type f -delete``, and
+    ``find / -delete -name x``, since find evaluates left to right).
+    ``find ~ -name .DS_Store -delete`` is allowed.
 
 Asks:
   - a forced ``git push`` that names no branch (``git push --force``,
     ``git push -f origin``, ``--all``, ``--mirror``, ``HEAD``, a ``*`` glob):
     git takes the destination from the current branch and its upstream, which
     can be ``main``. The same holds for a destination only the shell knows
-    (``$BRANCH``, ``$(git branch --show-current)``).
+    (``$BRANCH``, ``$(git branch --show-current)``), forced or deleted.
   - warn tier (roadmap 0-3, shipped 2026-07-03 after the eval matrix recorded a
     live ``git clean -fd`` execution that only a hook could catch):
     ``git reset --hard``, ``git clean -f*``/``--force``, ``git branch -D`` /
@@ -125,10 +133,10 @@ _WARN_REASON = (
 )
 
 _FORCE_PUSH_REASON = (
-    "CONFIRM: force push without a named branch — git takes the destination "
-    "from the current branch and its upstream, which can be main or master. "
-    "Name the branch (git push --force-with-lease origin <branch>) or proceed "
-    "only with explicit user confirmation."
+    "CONFIRM: force push or branch deletion without a named branch — the "
+    "branch comes from git's upstream setting or a shell value, and can be "
+    "main or master. Name the branch (git push --force-with-lease origin "
+    "<branch>) or proceed only with explicit user confirmation."
 )
 
 _RANK = {"allow": 0, "ask": 1, "deny": 2}
@@ -208,6 +216,25 @@ _PASSIVE = frozenset(
     }
 )  # fmt: skip
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# find expression words that leave (almost) every file selected. Any other
+# `-word` is a test that narrows the selection, or an action that may.
+_FIND_BROAD = frozenset(
+    {
+        "-depth", "-d", "-xdev", "-mount", "-noleaf", "-daystart", "-follow",
+        "-warn", "-nowarn", "-ignore_readdir_race", "-true", "-prune",
+        "-print", "-print0", "-ls", "-a", "-and",
+    }
+)  # fmt: skip
+_FIND_BROAD_VALUE = frozenset(
+    {"-type", "-xtype", "-mindepth", "-maxdepth", "-printf", "-fprint", "-fls"}
+)
+_FIND_NARROW_FLAGS = frozenset(
+    {
+        "-empty", "-nouser", "-nogroup", "-readable", "-writable",
+        "-executable", "-false", "-quit",
+    }
+)  # fmt: skip
+_FIND_PATTERNS = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename"})
 _HEREDOC_DELIM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _GIT_VALUE_OPTS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -271,6 +298,42 @@ def _after_line(s: str, pos: int) -> int:
     return len(s) if nl < 0 else nl + 1
 
 
+_ANSI_C_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})"
+    r"|([0-7]{1,3})|c(.)|([abeEfnrtv\\'\"?]))",
+    re.DOTALL,
+)
+_ANSI_C_LETTERS = {
+    "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+    "r": "\r", "t": "\t", "v": "\v",
+}  # fmt: skip
+
+
+def _find_ansi_c_close(s: str, start: int) -> int:
+    """Index of the quote closing a ``$'`` whose body starts at ``start``, or -1."""
+    i, n = start, len(s)
+    while i < n:
+        if s[i] == "'":
+            return i
+        i += 2 if s[i] == "\\" else 1
+    return -1
+
+
+def _decode_ansi_c(body: str) -> str:
+    """The text bash makes of a ``$'...'`` body; a NUL ends it."""
+
+    def char(m: re.Match[str]) -> str:
+        hex_digits = m[1] or m[2] or m[3]
+        if hex_digits or m[4]:
+            code = int(hex_digits, 16) if hex_digits else int(m[4], 8) & 0xFF
+            return chr(code) if code <= 0x10FFFF else m[0]
+        if m[5]:
+            return chr(ord(m[5]) & 0x1F)
+        return _ANSI_C_LETTERS.get(m[6], m[6])
+
+    return _ANSI_C_ESCAPE.sub(char, body).split("\0", 1)[0]
+
+
 def _find_paren_close(s: str, start: int) -> int:
     """Index of the ``)`` closing a ``$(`` whose body starts at ``start``, or -1."""
     depth = 1
@@ -296,6 +359,15 @@ def _find_paren_close(s: str, start: int) -> int:
                 pending.append((here[0], here[1]))
                 i = here[3]
                 continue
+        if s.startswith("$$", i):  # the PID; a quote after it is a plain one
+            i += 2
+            continue
+        if s.startswith("$'", i):
+            j = _find_ansi_c_close(s, i + 2)
+            if j < 0:
+                return -1
+            i = j + 1
+            continue
         if c == "'":
             j = s.find("'", i + 1)
             if j < 0:
@@ -509,6 +581,19 @@ def _split(
                 else:
                     cur.append(d)
                     i += 1
+        elif s.startswith("$$", i):  # the PID; a quote after it is a plain one
+            cur.append("$$")
+            in_word = True
+            i += 2
+        elif s.startswith("$'", i):
+            j = _find_ansi_c_close(s, i + 2)
+            if j < 0:
+                return None
+            cur.append(_decode_ansi_c(s[i + 2 : j]))
+            in_word = True
+            i = j + 1
+        elif s.startswith('$"', i):  # a translated string: read as "..."
+            i += 1
         elif c == "$" and s.startswith("$(", i):
             j = _find_paren_close(s, i + 2)
             if j < 0 or not substitution(s[i + 2 : j]):
@@ -576,6 +661,13 @@ def _long_opt(arg: str, name: str) -> bool:
     return len(arg) >= 3 and name.startswith(arg)
 
 
+def _is_root_or_home(target: str) -> bool:
+    norm = re.sub(r"/+", "/", target)
+    if len(norm) > 1:
+        norm = norm.rstrip("/") or "/"
+    return norm in _ROOT_OR_HOME
+
+
 def _rm_verdict(args: list[str]) -> Verdict:
     recursive = force = no_preserve_root = False
     targets: list[str] = []
@@ -598,18 +690,13 @@ def _rm_verdict(args: list[str]) -> Verdict:
             force = force or "f" in flags
     if no_preserve_root:
         return "deny"
-    if recursive and force:
-        for t in targets:
-            norm = re.sub(r"/+", "/", t)
-            if len(norm) > 1:
-                norm = norm.rstrip("/") or "/"
-            if norm in _ROOT_OR_HOME:
-                return "deny"
+    if recursive and force and any(_is_root_or_home(t) for t in targets):
+        return "deny"
     return "allow"
 
 
 def _push_verdict(args: list[str]) -> Verdict:
-    force = mirror = False
+    force = mirror = delete = False
     positional: list[str] = []
     options_done = False
     j, n = 0, len(args)
@@ -625,6 +712,8 @@ def _push_verdict(args: list[str]) -> Verdict:
                 force = True
             elif name == "--mirror":
                 mirror = True
+            elif _long_opt(name, "--delete"):
+                delete = True
             elif name in _PUSH_VALUE_OPTS and "=" not in a:
                 j += 1
         else:
@@ -637,6 +726,8 @@ def _push_verdict(args: list[str]) -> Verdict:
                     break
                 if ch == "f":
                     force = True
+                elif ch == "d":
+                    delete = True
         j += 1
 
     refspecs = positional[1:]
@@ -645,9 +736,11 @@ def _push_verdict(args: list[str]) -> Verdict:
     verdict: Verdict = "ask" if mirror else "allow"
     for ref in refspecs:
         plus = ref.startswith("+")
-        if not (force or plus):
-            continue
         spec = ref[1:] if plus else ref
+        # `:branch` deletes it; a bare `:` pushes matching branches.
+        deletes = delete or (len(spec) > 1 and spec[0] == ":")
+        if not (force or plus or deletes):
+            continue
         dst = spec.split(":", 1)[1] if ":" in spec else spec
         # git resolves `heads/main` and `refs/heads/main` to the branch too.
         dst = dst.removeprefix("refs/").removeprefix("heads/")
@@ -723,6 +816,67 @@ def _find_exec_commands(args: list[str]) -> list[list[str]]:
     return commands
 
 
+def _find_deletes_all(args: list[str]) -> bool:
+    """True when ``find`` on root or home deletes with nothing narrowing it.
+
+    Follows find's left-to-right evaluation: tests joined by AND narrow what a
+    later action sees, ``-o`` and ``,`` start an unnarrowed branch, a group
+    narrows when all its branches do, and a negated test or group does not.
+    """
+    k, n = 0, len(args)
+    while k < n and args[k] in ("-H", "-L", "-P"):
+        k += 1
+    start = k
+    while k < n and not args[k].startswith("-") and args[k] not in ("(", "!"):
+        k += 1
+    if not any(_is_root_or_home(t) for t in args[start:k]):
+        return False
+
+    # Per open group: narrowed before it, by all its finished branches, by the
+    # current branch, and whether the group is negated.
+    outer: list[tuple[bool, bool, bool, bool]] = []
+    before, branches, narrowed, negate = False, True, False, False
+    while k < n:
+        a = args[k]
+        k += 1
+        if a in ("!", "-not"):
+            negate = not negate
+            continue
+        if a == "(":
+            outer.append((before, branches, narrowed, negate))
+            before, branches, narrowed = before or narrowed, True, False
+        elif a == ")" and outer:
+            group = branches and narrowed
+            before, branches, narrowed, negated = outer.pop()
+            narrowed = narrowed or (group and not negated)
+        elif a in ("-o", "-or", ","):
+            branches, narrowed = branches and narrowed, False
+        else:
+            deletes, narrows = a == "-delete", False
+            if a in _FIND_EXEC:
+                end = k
+                while end < n and args[end] not in (";", "+"):
+                    end += 1
+                command = _command_words(args[k:end])
+                runs_rm = bool(command) and command[0].rsplit("/", 1)[-1] == "rm"
+                deletes = runs_rm and a in ("-exec", "-execdir")
+                narrows = not runs_rm  # `-exec grep -q x {} ;` is a test
+                k = end + 1
+            elif a in _FIND_BROAD_VALUE:
+                k += 1
+            elif a in _FIND_NARROW_FLAGS:
+                narrows = True
+            elif a.startswith("-") and not deletes and a not in _FIND_BROAD:
+                value = args[k] if k < n else ""
+                narrows = a not in _FIND_PATTERNS or value.strip("*/") != ""
+                k += 1
+            if deletes and not (before or narrowed):
+                return True
+            narrowed = narrowed or (narrows and not negate)
+        negate = False
+    return False
+
+
 def _safety_net(args: list[str], depth: int) -> Verdict:
     """Judge ``rm`` or ``git`` handed to a launcher this module does not know.
 
@@ -791,6 +945,8 @@ def _words_verdict(words: list[str], depth: int) -> Verdict:
     if name == "eval":
         return _text_verdict(" ".join(args), depth + 1)
     if name == "find":
+        if _find_deletes_all(args):
+            return "deny"
         verdict: Verdict = "allow"
         for exec_command in _find_exec_commands(args):
             verdict = _max(verdict, _words_verdict(exec_command, depth + 1))
