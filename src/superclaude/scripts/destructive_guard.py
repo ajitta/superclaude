@@ -55,9 +55,11 @@ Blocks (deny):
     or ``-d``. Deleting any other branch is allowed.
   - ``find`` on ``/`` or the home directory (the ``rm`` targets above) that
     reaches ``-delete`` or ``-exec rm`` with no test that narrows the files
-    (``find / -delete``, ``find ~ -type f -delete``, and
-    ``find / -delete -name x``, since find evaluates left to right).
-    ``find ~ -name .DS_Store -delete`` is allowed.
+    (``find / -delete``, ``find ~ -type f -delete``,
+    ``find ~ ! -name keep -delete``, and ``find / -delete -name x``, since
+    find evaluates left to right). ``find ~ -name .DS_Store -delete`` and
+    ``find ~ ! -newer stamp -delete`` are allowed. Files piped to another
+    command (``find / -print0 | xargs -0 rm``) are not judged.
 
 Asks:
   - a forced ``git push`` that names no branch (``git push --force``,
@@ -123,7 +125,10 @@ _WARN = re.compile(
     r"|git\s+branch\b(?=.*(?:(?<!\S)-D\b|--delete\b.*--force\b|--force\b.*--delete\b))"
 )
 
-_BLOCK_REASON = "BLOCKED: destructive command detected (--force-with-lease is allowed)"
+_BLOCK_REASON = (
+    "BLOCKED: destructive command detected "
+    "(instead of a force push, --force-with-lease is allowed)"
+)
 
 _WARN_REASON = (
     "CONFIRM: reversible-but-risky command (git reset --hard / clean -f / "
@@ -136,7 +141,8 @@ _FORCE_PUSH_REASON = (
     "CONFIRM: force push or branch deletion without a named branch — the "
     "branch comes from git's upstream setting or a shell value, and can be "
     "main or master. Name the branch (git push --force-with-lease origin "
-    "<branch>) or proceed only with explicit user confirmation."
+    "<branch>, git push origin --delete <branch>) or proceed only with "
+    "explicit user confirmation."
 )
 
 _RANK = {"allow": 0, "ask": 1, "deny": 2}
@@ -216,25 +222,43 @@ _PASSIVE = frozenset(
     }
 )  # fmt: skip
 _FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
-# find expression words that leave (almost) every file selected. Any other
-# `-word` is a test that narrows the selection, or an action that may.
-_FIND_BROAD = frozenset(
-    {
-        "-depth", "-d", "-xdev", "-mount", "-noleaf", "-daystart", "-follow",
-        "-warn", "-nowarn", "-ignore_readdir_race", "-true", "-prune",
-        "-print", "-print0", "-ls", "-a", "-and",
-    }
-)  # fmt: skip
-_FIND_BROAD_VALUE = frozenset(
-    {"-type", "-xtype", "-mindepth", "-maxdepth", "-printf", "-fprint", "-fls"}
+# How a find expression word splits the files: (can its true side hold almost
+# every file, can its false side). Any word not listed is a test that takes a
+# value and picks a few files: its true side narrows, its false side does not.
+_FIND_ALL = (True, False)
+_FIND_FEW = (False, True)
+_FIND_SPLIT = (False, False)  # either side is a choice the user made
+_FIND_NO_VALUE = {
+    **dict.fromkeys(
+        (
+            "-depth", "-d", "-xdev", "-mount", "-noleaf", "-daystart", "-follow",
+            "-warn", "-nowarn", "-ignore_readdir_race", "-noignore_readdir_race",
+            "-true", "-prune", "-print", "-print0", "-ls", "-readable", "-writable",
+        ),
+        _FIND_ALL,
+    ),
+    **dict.fromkeys(
+        ("-empty", "-nouser", "-nogroup", "-executable", "-false"), _FIND_FEW
+    ),
+    "-quit": _FIND_SPLIT,
+}  # fmt: skip
+_FIND_ALL_VALUES = {
+    "-mindepth": 1, "-maxdepth": 1, "-regextype": 1, "-files0-from": 1,
+    "-printf": 1, "-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
+}  # fmt: skip
+_FIND_TIME = re.compile(r"-(?:[aBcm]?newer|newer..|[aBcm](?:min|time)|used)")
+_FIND_PATTERNS = {
+    **dict.fromkeys(
+        ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"), "*/"
+    ),
+    **dict.fromkeys(("-regex", "-iregex"), "^.*/$"),
+}
+_FIND_LEAD = re.compile(r"-[HLPEXdsx]+|-O.*|--")
+# Commands that succeed on (almost) any file, so `-exec` of one is no test.
+_FIND_EXEC_ALWAYS = frozenset(
+    {"echo", "printf", "ls", "chmod", "chown", "touch", "true"}
 )
-_FIND_NARROW_FLAGS = frozenset(
-    {
-        "-empty", "-nouser", "-nogroup", "-readable", "-writable",
-        "-executable", "-false", "-quit",
-    }
-)  # fmt: skip
-_FIND_PATTERNS = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename"})
+_FIND_MAX_GROUPS = 50
 _HEREDOC_DELIM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 _GIT_VALUE_OPTS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -422,7 +446,10 @@ def _arith_close(s: str, start: int) -> int:
 
 
 def _split(
-    s: str, depth: int = 0, bodies: list[str] | None = None
+    s: str,
+    depth: int = 0,
+    bodies: list[str] | None = None,
+    segments: list[list[str]] | None = None,
 ) -> list[list[str]] | None:
     """Split shell text into simple commands, each a list of unquoted words.
 
@@ -431,11 +458,13 @@ def _split(
     ``$(...)`` and backticks are added as simple commands of their own.
     Heredoc bodies and here-strings (``<<< WORD``) are data, not commands;
     when ``bodies`` is given they are appended to it so the caller can judge
-    them if a shell reads them.
+    them if a shell reads them. The commands are appended to ``segments`` when
+    given, so on None it holds those read before the text broke.
     """
     if depth > _MAX_DEPTH:
         return None
-    segments: list[list[str]] = []
+    if segments is None:
+        segments = []
     words: list[str] = []
     cur: list[str] = []
     in_word = False
@@ -734,7 +763,11 @@ def _push_verdict(args: list[str]) -> Verdict:
     if not refspecs:
         return "ask" if force or mirror else "allow"
     verdict: Verdict = "ask" if mirror else "allow"
-    for ref in refspecs:
+    refs = iter(refspecs)
+    for ref in refs:
+        if ref == "tag":  # `tag v1` is refs/tags/v1
+            next(refs, None)
+            continue
         plus = ref.startswith("+")
         spec = ref[1:] if plus else ref
         # `:branch` deletes it; a bare `:` pushes matching branches.
@@ -742,6 +775,8 @@ def _push_verdict(args: list[str]) -> Verdict:
         if not (force or plus or deletes):
             continue
         dst = spec.split(":", 1)[1] if ":" in spec else spec
+        if dst.startswith("refs/tags/"):
+            continue
         # git resolves `heads/main` and `refs/heads/main` to the branch too.
         dst = dst.removeprefix("refs/").removeprefix("heads/")
         if dst in _PROTECTED_BRANCHES:
@@ -816,73 +851,123 @@ def _find_exec_commands(args: list[str]) -> list[list[str]]:
     return commands
 
 
+class _FindDeletesError(Exception):
+    """A delete action that can reach almost every file."""
+
+
 def _find_deletes_all(args: list[str]) -> bool:
     """True when ``find`` on root or home deletes with nothing narrowing it.
 
-    Follows find's left-to-right evaluation: tests joined by AND narrow what a
-    later action sees, ``-o`` and ``,`` start an unnarrowed branch, a group
-    narrows when all its branches do, and a negated test or group does not.
+    Walks the expression as find evaluates it, left to right, keeping for each
+    part whether its true side and its false side can hold almost every file.
+    AND hands its true side on, ``-o`` its false side, ``!`` swaps the two and
+    ``,`` starts over.
     """
     k, n = 0, len(args)
-    while k < n and args[k] in ("-H", "-L", "-P"):
-        k += 1
+    while k < n and (args[k] == "-D" or _FIND_LEAD.fullmatch(args[k])):
+        k += 2 if args[k] == "-D" else 1
     start = k
     while k < n and not args[k].startswith("-") and args[k] not in ("(", "!"):
         k += 1
     if not any(_is_root_or_home(t) for t in args[start:k]):
         return False
+    if args.count("(") > _FIND_MAX_GROUPS:
+        return "-delete" in args
 
-    # Per open group: narrowed before it, by all its finished branches, by the
-    # current branch, and whether the group is negated.
-    outer: list[tuple[bool, bool, bool, bool]] = []
-    before, branches, narrowed, negate = False, True, False, False
-    while k < n:
-        a = args[k]
-        k += 1
-        if a in ("!", "-not"):
-            negate = not negate
-            continue
-        if a == "(":
-            outer.append((before, branches, narrowed, negate))
-            before, branches, narrowed = before or narrowed, True, False
-        elif a == ")" and outer:
-            group = branches and narrowed
-            before, branches, narrowed, negated = outer.pop()
-            narrowed = narrowed or (group and not negated)
-        elif a in ("-o", "-or", ","):
-            branches, narrowed = branches and narrowed, False
-        else:
-            deletes, narrows = a == "-delete", False
-            if a in _FIND_EXEC:
-                end = k
-                while end < n and args[end] not in (";", "+"):
-                    end += 1
-                command = _command_words(args[k:end])
-                runs_rm = bool(command) and command[0].rsplit("/", 1)[-1] == "rm"
-                deletes = runs_rm and a in ("-exec", "-execdir")
-                narrows = not runs_rm  # `-exec grep -q x {} ;` is a test
-                k = end + 1
-            elif a in _FIND_BROAD_VALUE:
+    def listed(all_files: bool) -> tuple[bool, bool]:
+        nonlocal k
+        sides = either(all_files)
+        while k < n and args[k] == ",":
+            k += 1
+            sides = either(all_files)
+        return sides
+
+    def either(all_files: bool) -> tuple[bool, bool]:
+        nonlocal k
+        yes, no = both(all_files)
+        while k < n and args[k] in ("-o", "-or"):
+            k += 1
+            right_yes, right_no = both(all_files and no)
+            yes, no = yes or right_yes, no and right_no
+        return yes, no
+
+    def both(all_files: bool) -> tuple[bool, bool]:
+        nonlocal k
+        yes, no = _FIND_ALL
+        while k < n and args[k] not in (")", "-o", "-or", ","):
+            if args[k] in ("-a", "-and"):
                 k += 1
-            elif a in _FIND_NARROW_FLAGS:
-                narrows = True
-            elif a.startswith("-") and not deletes and a not in _FIND_BROAD:
-                value = args[k] if k < n else ""
-                narrows = a not in _FIND_PATTERNS or value.strip("*/") != ""
-                k += 1
-            if deletes and not (before or narrowed):
-                return True
-            narrowed = narrowed or (narrows and not negate)
+                continue
+            right_yes, right_no = primary(all_files and yes)
+            yes, no = yes and right_yes, no or right_no
+        return yes, no
+
+    def primary(all_files: bool) -> tuple[bool, bool]:
+        nonlocal k
         negate = False
+        while k < n and args[k] in ("!", "-not"):
+            negate = not negate
+            k += 1
+        yes, no = operand(all_files) if k < n else _FIND_ALL
+        return (no, yes) if negate else (yes, no)
+
+    def operand(all_files: bool) -> tuple[bool, bool]:
+        nonlocal k
+        word = args[k]
+        k += 1
+        if word == "(":
+            sides = listed(all_files)
+            k += 1  # the closing parenthesis
+            return sides
+        if word in _FIND_EXEC:
+            end = k
+            while end < n and args[end] not in (";", "+"):
+                end += 1
+            command = _command_words(args[k:end])
+            batch = end < n and args[end] == "+"  # `+` is always true
+            k = end + 1
+            name = command[0].rsplit("/", 1)[-1] if command else ""
+            if name == "rm" and any("{}" in w for w in command):
+                if all_files and word in ("-exec", "-execdir"):
+                    raise _FindDeletesError
+                return _FIND_ALL
+            return _FIND_ALL if batch or name in _FIND_EXEC_ALWAYS else _FIND_SPLIT
+        if word == "-delete":
+            if all_files:
+                raise _FindDeletesError
+            return _FIND_ALL
+        if word in _FIND_NO_VALUE:
+            return _FIND_NO_VALUE[word]
+        if word in _FIND_ALL_VALUES:
+            k += _FIND_ALL_VALUES[word]
+            return _FIND_ALL
+        if not word.startswith("-"):
+            return _FIND_ALL  # malformed; find refuses it
+        value = args[k] if k < n else ""
+        if word in _FIND_PATTERNS:
+            k += 1
+            return _FIND_FEW if value.strip(_FIND_PATTERNS[word]) else _FIND_ALL
+        if value != "-delete":  # else a word this module does not know has no value
+            k += 1
+        if word in ("-type", "-xtype"):
+            return ("f" in value or "d" in value, True)
+        return _FIND_SPLIT if _FIND_TIME.fullmatch(word) else _FIND_FEW
+
+    try:
+        while k < n:
+            listed(True)
+            k += 1  # a stray `)`
+    except _FindDeletesError:
+        return True
     return False
 
 
 def _safety_net(args: list[str], depth: int) -> Verdict:
-    """Judge ``rm`` or ``git`` handed to a launcher this module does not know.
+    """Judge ``rm``, ``git`` or ``find`` handed to an unknown launcher.
 
     ``uv run``, ``docker exec c`` or ``kubectl exec pod --`` run the rest of
-    their words as a command, so each ``rm`` or ``git`` word there is judged
-    as the start of that command.
+    their words as a command, so each such word there is judged as the start
+    of that command.
     """
     verdict: Verdict = "allow"
     for k, a in enumerate(args):
@@ -891,6 +976,8 @@ def _safety_net(args: list[str], depth: int) -> Verdict:
             verdict = _max(verdict, _rm_verdict(args[k + 1 :]))
         elif base == "git":
             verdict = _max(verdict, _git_verdict(args[k + 1 :], depth))
+        elif base == "find" and _find_deletes_all(args[k + 1 :]):
+            verdict = "deny"
         if verdict == "deny":
             break
     return verdict
@@ -983,9 +1070,12 @@ def _heredoc_is_script(words: list[str]) -> bool:
 
 def _text_verdict(text: str, depth: int = 0) -> Verdict:
     bodies: list[str] = []
-    segments = _split(text, depth, bodies)
-    if segments is None:
-        return "deny" if _LEGACY_DENY.search(text) else "allow"
+    # bash runs the lines before one it cannot read, so the commands read up
+    # to there are judged too; the unread rest gets the regex.
+    segments: list[list[str]] = []
+    unread = _split(text, depth, bodies, segments) is None
+    if unread and _LEGACY_DENY.search(text):
+        return "deny"
     verdict: Verdict = "allow"
     for words in segments:
         v = _segment_verdict(words, depth)

@@ -385,7 +385,7 @@ This fork is a personal, opinionated reshape of the framework: different MCP set
 
 ### 🛡️ **Hook-Enforced Safety**
 Rules that must hold are enforced by hooks, not prose:
-- **destructive_guard** → blocks `rm -rf` on `/` or `~`, a `find` that deletes everything there, and a force-push to or deletion of `main`/`master`, asks on a force-push that names no branch and on `reset --hard` / `clean -f` / `branch -D`
+- **destructive_guard** → blocks `rm -rf` on `/` or `~`, a `find` that deletes everything there, and a force-push to or deletion of `main`/`master`, asks on a force-push or a remote branch deletion that names no branch and on `reset --hard` / `clean -f` / `branch -D`
 - **file_size_guard** → blocks unbounded `Read` on files ≥30KB
 - **loop_guard** → circuit breaker on repeated failing edits
 
