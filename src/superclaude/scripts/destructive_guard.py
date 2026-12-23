@@ -734,6 +734,30 @@ def _rm_verdict(args: list[str]) -> Verdict:
     return "allow"
 
 
+def _mask_shell_values(word: str) -> str:
+    """``word`` with each ``${...}`` as a bare ``$``, nested ones included.
+
+    Such a value can hold a colon or a name (``${BRANCH:-main}``) that is not
+    part of the refspec. An unquoted one with a space (``${B:?not set}``)
+    arrives cut short, so one left open runs to the end of the word.
+    """
+    out: list[str] = []
+    depth = i = 0
+    while i < len(word):
+        if word.startswith("${", i):
+            if depth == 0:
+                out.append("$")
+            depth += 1
+            i += 2
+            continue
+        if depth == 0:
+            out.append(word[i])
+        elif word[i] == "}":
+            depth -= 1
+        i += 1
+    return "".join(out)
+
+
 def _push_verdict(args: list[str]) -> Verdict:
     force = mirror = delete = False
     positional: list[str] = []
@@ -777,9 +801,7 @@ def _push_verdict(args: list[str]) -> Verdict:
     for ref in refs:
         if ref == "tag":  # git reads `tag X` as `refs/tags/X`
             ref = "refs/tags/" + next(refs, "")
-        # A shell value can hold a colon or a name (`${BRANCH:-main}`), nested too.
-        while (known := re.sub(r"\$\{[^{}]*\}", "$", ref)) != ref:
-            ref = known
+        ref = _mask_shell_values(ref)
         plus = ref.startswith("+")
         spec = ref[1:] if plus else ref
         # `:branch` deletes it; a bare `:` pushes matching branches, and
