@@ -355,6 +355,16 @@ VERDICTS = [
     ("git push -f origin tag v1", "allow"),
     ("git push -f origin :/fix:main", "deny"),  # source `:/fix`
     ("git push origin :/fix:main", "allow"),
+    ('git push -f origin "HEAD:${BRANCH:-main}"', "ask"),
+    ('git push origin "+HEAD:${BRANCH:-main}"', "ask"),
+    ('git push -f origin "HEAD:${A:-${B:-main}}"', "ask"),
+    ('git push origin ":${BRANCH:-main}"', "ask"),
+    ('git push origin --delete "${BRANCH:-main}"', "ask"),
+    ('git push origin ":${B%:*}"', "ask"),
+    ('git push -f origin "${SRC:-x}:main"', "deny"),
+    ('git push -f origin "${SRC:-x}:feature"', "allow"),
+    ('git push origin "HEAD:${BRANCH:-main}"', "allow"),
+    ('git push origin ":refs/tags/${TAG:-v1}"', "allow"),
     ("git push origin tag v1:main", "allow"),  # a plain push, not forced
     ("git push origin :tags/$T", "allow"),
     # --- bash runs the lines before one it cannot read

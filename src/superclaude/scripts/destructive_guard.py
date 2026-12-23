@@ -777,6 +777,9 @@ def _push_verdict(args: list[str]) -> Verdict:
     for ref in refs:
         if ref == "tag":  # git reads `tag X` as `refs/tags/X`
             ref = "refs/tags/" + next(refs, "")
+        # A shell value can hold a colon or a name (`${BRANCH:-main}`), nested too.
+        while (known := re.sub(r"\$\{[^{}]*\}", "$", ref)) != ref:
+            ref = known
         plus = ref.startswith("+")
         spec = ref[1:] if plus else ref
         # `:branch` deletes it; a bare `:` pushes matching branches, and
