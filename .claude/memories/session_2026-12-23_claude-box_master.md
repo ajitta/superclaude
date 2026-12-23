@@ -14,5 +14,5 @@ branch: master @074b4c05 (v4.35.1 released; stable == 074b4c05)
 
 ## Next actions
 - [ ] Owner, Windows: pull, then `superclaude install --force --scope user` for 4.35.1. The 4.35.0 checks are not recorded as done: a hook on a cp949 console, prettier on a `.cmd` path, a timed-out `claude -p` killing its tree (taskkill).
-- [ ] Dependabot PR #25 (`astral-sh/setup-uv` 10.3.3 → 10.4.0) is open.
-- [ ] Follow-ups carried from 2026-11-29, not re-checked: one git-exclude block per clone; guard gaps `$'…'` quoting, `git push origin :main`/`--delete`, `find / -delete`; repeat uninstall counts no-op steps as removed.
+- [x] Dependabot PR #25 (`astral-sh/setup-uv` 10.3.3 → 10.4.0) merged as 349b4046; Tests run 51293065682 green on it, Windows job included.
+- [ ] Follow-ups carried from 2026-11-29, not re-checked; owner: do them together in the next fix round: one git-exclude block per clone; guard gaps `$'…'` quoting, `git push origin :main`/`--delete`, `find / -delete`; repeat uninstall counts no-op steps as removed.
