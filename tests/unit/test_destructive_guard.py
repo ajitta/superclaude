@@ -364,6 +364,7 @@ VERDICTS = [
     ("git push -f origin HEAD:${B:?branch not set}", "ask"),
     ("git push origin +HEAD:${B:?branch not set}", "ask"),
     ("git push -f origin HEAD:${B:?missing; set B}", "ask"),
+    ("git push -f origin ${B:?branch not set}", "ask"),
     ("git push origin :${B:?branch not set}", "ask"),
     ("git push origin --delete ${B:?branch not set}", "ask"),
     ("git push origin HEAD:${B:?branch not set}", "allow"),
