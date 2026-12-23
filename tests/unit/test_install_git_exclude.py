@@ -313,6 +313,55 @@ class TestInstallsInSeveralDirectories:
         assert remove_git_exclude(odd)[0]
         assert not has_exclude_block(odd)
 
+    @pytest.mark.parametrize(
+        "markers",
+        ["new( old( )old )new", "old( new( )new )old", "new( old( )new )old"],
+    )
+    def test_overlapping_blocks_leave_the_users_lines(
+        self, git_repo: Path, markers: str
+    ):
+        from superclaude.cli.install_git_exclude import (
+            _LEGACY_MARKER_PAIRS,
+            MARKER_END,
+            MARKER_START,
+            remove_git_exclude,
+        )
+
+        text = {
+            "new(": MARKER_START,
+            ")new": MARKER_END,
+            "old(": _LEGACY_MARKER_PAIRS[0][0],
+            ")old": _LEGACY_MARKER_PAIRS[0][1],
+        }
+        lines = ["u1"]
+        for marker in markers.split():
+            lines += [text[marker], ".claude/.superclaude_hooks/"]
+        lines += ["u2", "u3", "u4 long"]
+        exclude = git_repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        assert remove_git_exclude(git_repo)[0]
+
+        kept = exclude.read_text(encoding="utf-8").splitlines()
+        assert [line for line in kept if line.startswith("u")] == [
+            "u1",
+            "u2",
+            "u3",
+            "u4 long",
+        ]
+
+    def test_a_directory_name_with_a_unicode_line_separator(self, git_repo: Path):
+        from superclaude.cli.install_git_exclude import (
+            MARKER_START,
+            _build_block,
+            _strip_block,
+        )
+
+        prefix = "a\u2028b/"
+        block = _build_block("local", prefix)
+        assert MARKER_START not in _strip_block(block, prefix)[0]
+
     def test_an_unterminated_marker_does_not_swallow_the_next_block(
         self, git_repo: Path
     ):

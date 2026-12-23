@@ -95,11 +95,6 @@ _LEGACY_MARKER_PAIRS = [
 _ALL_MARKER_PAIRS = [(MARKER_START, MARKER_END), *_LEGACY_MARKER_PAIRS]
 
 
-def _has_any_marker(content: str) -> bool:
-    """Whether ``content`` carries an SC block under any marker generation."""
-    return any(start in content for start, _ in _ALL_MARKER_PAIRS)
-
-
 # Paths a project-scope install must keep out of the team's history: runtime
 # state, rebuildable and written inside the worktree by every install.
 # Everything else a project install writes is machine-independent and stays
@@ -211,7 +206,7 @@ def _block_prefix(block: str) -> str:
     it predates the entry, and with it subdirectory installs: top level.
     """
     entry = _PROJECT_SCOPE_ENTRIES[0]
-    for line in block.splitlines():
+    for line in block.split("\n"):
         if line.endswith(entry):
             return line[: -len(entry)]
     return ""
@@ -227,10 +222,14 @@ def _strip_block(content: str, prefix: Optional[str] = None) -> Tuple[str, bool]
     """
     wanted = None if prefix is None else _escape_prefix(prefix)
     had_any = False
-    for start, end, found in sorted(_find_blocks(content), reverse=True):
-        if wanted is None or found == wanted:
-            content, had_any = _cut_block(content, start, end), True
-    return content, had_any
+    while True:
+        # Searched again after each cut: blocks can overlap in an edited file.
+        for start, end, found in _find_blocks(content):
+            if wanted is None or found == wanted:
+                content, had_any = _cut_block(content, start, end), True
+                break
+        else:
+            return content, had_any
 
 
 def _cut_block(content: str, start: int, end: int) -> str:
@@ -339,9 +338,27 @@ def has_legacy_gitignore_block(project_root: Path) -> bool:
     if not gitignore.exists():
         return False
     try:
-        return _has_any_marker(gitignore.read_bytes().decode("utf-8", "replace"))
+        return bool(_find_blocks(gitignore.read_bytes().decode("utf-8", "replace")))
     except OSError:
         return False
+
+
+def legacy_gitignore_problem(project_root: Path) -> Optional[str]:
+    """Why the legacy ``.gitignore`` block must be removed by hand, or None.
+
+    The file is the team's: rewriting one in another encoding as UTF-8 would
+    change every byte the team wrote, and a read-only one stays as it is.
+    """
+    if not has_legacy_gitignore_block(project_root):
+        return None
+    gitignore = project_root / ".gitignore"
+    try:
+        gitignore.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{gitignore} is not UTF-8; remove its superclaude block by hand"
+    if _read_only_problem(gitignore):
+        return f"{gitignore} is read-only; remove its superclaude block by hand"
+    return None
 
 
 def has_exclude_block(project_root: Path) -> bool:
@@ -379,14 +396,12 @@ def _migrate_legacy_gitignore(project_root: Path) -> Optional[str]:
     gitignore = project_root / ".gitignore"
     if not gitignore.exists():
         return None
+    if problem := legacy_gitignore_problem(project_root):
+        return f"⚠️  {problem}"
     try:
         existing, newline = _read_lines_lf(gitignore)
     except UnicodeDecodeError:
-        # The team's file, in another encoding: rewriting it as UTF-8 would
-        # change every byte the team wrote, so only a block in it is reported.
-        if _has_any_marker(gitignore.read_bytes().decode("utf-8", "replace")):
-            return f"⚠️  {gitignore} is not UTF-8; remove its superclaude block by hand"
-        return None
+        return None  # another encoding, and no block in it
     except OSError as e:
         return f"⚠️  Could not read legacy {gitignore}: {e}"
     stripped, had_block = _strip_block(existing)
@@ -478,44 +493,37 @@ def remove_git_exclude(project_root: Path) -> Tuple[bool, str]:
     stripped) — git's default template comments and any user content
     remain intact.
     """
-    messages: List[str] = []
-
     legacy_msg = _migrate_legacy_gitignore(project_root)
-    if legacy_msg is not None:
-        messages.append(legacy_msg)
+
+    def report(ok: bool, text: str) -> Tuple[bool, str]:
+        return ok, "; ".join(filter(None, (text, legacy_msg)))
+
+    def nothing_here(text: str) -> Tuple[bool, str]:
+        return report(True, "" if legacy_msg else text)
 
     resolved = _resolve_git_exclude_file(project_root)
     if resolved is None:
-        if not messages:
-            messages.append(_no_repository_message(project_root))
-        return True, "; ".join(messages)
+        return nothing_here(_no_repository_message(project_root))
     exclude_file, prefix = resolved
 
     if not exclude_file.exists():
-        if not messages:
-            messages.append(
-                f".git/info/exclude not found (nothing to remove): {exclude_file}"
-            )
-        return True, "; ".join(messages)
+        return nothing_here(
+            f".git/info/exclude not found (nothing to remove): {exclude_file}"
+        )
 
     problem = _encoding_problem(exclude_file)
     if problem:
-        messages.append(problem)
-        return False, "; ".join(messages)
+        return report(False, problem)
 
     try:
         existing, newline = _read_lines_lf(exclude_file)
         stripped, had_block = _strip_block(existing, prefix)
         if not had_block:
-            if not messages:
-                messages.append(f".git/info/exclude had no SC block: {exclude_file}")
-            return True, "; ".join(messages)
+            return nothing_here(f".git/info/exclude had no SC block: {exclude_file}")
         _write_lines(exclude_file, stripped, newline)
-        messages.append(f".git/info/exclude SC block removed: {exclude_file}")
-        return True, "; ".join(messages)
+        return report(True, f".git/info/exclude SC block removed: {exclude_file}")
     except OSError as e:
-        messages.append(f"Failed to update {exclude_file}: {e}")
-        return False, "; ".join(messages)
+        return report(False, f"Failed to update {exclude_file}: {e}")
 
 
 # One `git check-ignore -v` line: `<source>:<linenum>:<pattern>\t<path>`. The

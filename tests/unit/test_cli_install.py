@@ -1147,15 +1147,60 @@ class TestUninstallCountsOnlyWhatItRemoved:
 
         assert count(preview) == count(real), f"{preview}\n{real}"
 
-    def test_a_legacy_gitignore_block_in_another_encoding_is_reported(self, base):
-        gitignore = base.parent / ".gitignore"
-        block = "# >>> superclaude >>>\n.claude/commands/sc/\n# <<< superclaude <<<\n"
-        gitignore.write_bytes(b"caf\xe9/\n" + block.encode("utf-8"))
+    @pytest.mark.parametrize("scope", ["user", "project", "local"])
+    def test_the_users_own_files_do_not_count(self, base, scope):
+        assert install_all(base_path=base, force=True, scope=scope)[0]
+        claude_md = base / "CLAUDE.md"
+        settings = base / "settings.json"
+        if scope == "local":
+            claude_md = base.parent / "CLAUDE.local.md"
+            settings = base / "settings.local.json"
+        claude_md.write_text(
+            claude_md.read_text(encoding="utf-8") + "\nMy own rule.\n",
+            encoding="utf-8",
+        )
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        mine = {"hooks": [{"type": "command", "command": "my-tool"}]}
+        data["hooks"].setdefault("Stop", []).append(mine)
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        assert uninstall_all(base_path=base, scope=scope)[0]
+        kept = (claude_md.read_bytes(), settings.read_bytes())
 
+        _ok, preview = uninstall_all(base_path=base, scope=scope, dry_run=True)
+        success, again = uninstall_all(base_path=base, scope=scope)
+
+        assert success, again
+        assert "Would remove" not in preview, preview
+        assert "Summary: 0 removed" in again, again
+        assert "✅" not in again, again
+        assert (claude_md.read_bytes(), settings.read_bytes()) == kept
+        assert b"My own rule." in kept[0]
+        assert b"my-tool" in kept[1]
+
+    @pytest.mark.parametrize("state", ["encoding", "read-only", "unterminated"])
+    def test_a_legacy_gitignore_block_that_stays_is_not_counted(self, base, state):
+        gitignore = base.parent / ".gitignore"
+        block = b"# >>> superclaude >>>\n.claude/commands/sc/\n"
+        if state != "unterminated":
+            block += b"# <<< superclaude <<<\n"
+        gitignore.write_bytes((b"caf\xe9/\n" if state == "encoding" else b"") + block)
+        if state == "read-only":
+            gitignore.chmod(0o444)
+            if os.access(gitignore, os.W_OK):
+                pytest.skip("running as root")
+        before = gitignore.read_bytes()
+
+        _ok, preview = uninstall_all(base_path=base, scope="local", dry_run=True)
         success, message = uninstall_all(base_path=base, scope="local")
 
         assert success, message
-        assert "remove its superclaude block by hand" in message
+        assert "Would remove SC block" not in preview, preview
+        assert "Summary: 0 removed" in message, message
+        assert "✅" not in message, message
+        if state != "unterminated":
+            assert "remove its superclaude block by hand" in message
+            assert "remove its superclaude block by hand" in preview
+        assert gitignore.read_bytes() == before
 
 
 class TestHookCommandsCarryNoMachineBytes:

@@ -622,6 +622,7 @@ def uninstall_all(
         from .install_git_exclude import (
             has_exclude_block,
             has_legacy_gitignore_block,
+            legacy_gitignore_problem,
             remove_git_exclude,
         )
 
@@ -629,9 +630,14 @@ def uninstall_all(
         locations = []
         if has_exclude_block(project_root):
             locations.append(".git/info/exclude")
-        if has_legacy_gitignore_block(project_root):
+        by_hand = legacy_gitignore_problem(project_root)
+        if by_hand is None and has_legacy_gitignore_block(project_root):
             locations.append(".gitignore (legacy)")
-        if not locations:
+        if by_hand and (dry_run or not locations):
+            messages.append(f"⚠️  {by_hand}")
+        if not locations and by_hand:
+            skipped += 1
+        elif not locations:
             messages.append(f"⏭️  No SC block found in {project_root}")
             skipped += 1
         elif dry_run:
@@ -641,6 +647,8 @@ def uninstall_all(
             removed += 1
         else:
             gi_ok, gi_msg = remove_git_exclude(project_root)
+            if by_hand is None and has_legacy_gitignore_block(project_root):
+                gi_ok = False  # it could not be rewritten; gi_msg says why
             messages.append(f"{'✅' if gi_ok else '❌'} {gi_msg}")
             if gi_ok:
                 removed += 1
