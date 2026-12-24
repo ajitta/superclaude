@@ -29,7 +29,8 @@ OTHER = "b" * 40
 TAG = "v1.2.2"
 
 # One stub program; argv[0]'s name picks the tool. Scenario keys:
-# branch, dirty, origin (origin/master per fetch count), tag, core, commands, ci_rc.
+# branch, dirty, origin (origin/master per fetch count), tag, core, commands, ci_rc,
+# remote_tag (ls-remote line for v<version>), ls_remote_rc, create_rc.
 _STUB = r"""
 import json, os, sys
 name = os.path.basename(sys.argv[0]); args = sys.argv[1:]
@@ -62,13 +63,17 @@ if name == "git":
         if sc["tag"]:
             out(sc["tag"])
         sys.exit(128)
+    if args == ["ls-remote", "origin", "refs/tags/v" + sc["version"]]:
+        if sc["ls_remote_rc"]:
+            sys.exit(sc["ls_remote_rc"])
+        out(sc["remote_tag"])
     if args[:2] == ["diff", "--name-only"] and sc["tag"] and args[2] == sc["tag"] + "..HEAD":
         area = args[4]
         out(sc["core"] if area == "src/superclaude/core" else sc["commands"] if area == "src/superclaude/commands" else "")
     if args == ["push", "origin", sc["head"] + ":refs/heads/stable"]:
         out()
 if name == "gh" and args[:3] == ["release", "create", "v" + sc["version"]]:
-    out()
+    sys.exit(sc["create_rc"])
 if name == "gh" and args[:3] == ["run", "list", "--commit"] and args[4:] == [
     "--workflow", "Tests", "--status", "success", "--json", "databaseId", "--jq", "length"
 ]:
@@ -89,6 +94,9 @@ _PASSING = {
     "core": "",
     "commands": "",
     "ci_rc": 0,
+    "remote_tag": "",
+    "ls_remote_rc": 0,
+    "create_rc": 0,
     "green": [],
 }
 
@@ -171,6 +179,8 @@ def test_release_stops_when_origin_master_moved_during_ci(tmp_path):
         {"branch": "feature/x"},
         {"dirty": True},
         {"origin": [OTHER]},
+        {"remote_tag": f"{OTHER}\trefs/tags/v1.2.3"},
+        {"ls_remote_rc": 128},
         {"tag": ""},
         {"core": "src/superclaude/core/RULES.md"},
         {"commands": "src/superclaude/commands/plan.md"},
@@ -180,6 +190,8 @@ def test_release_stops_when_origin_master_moved_during_ci(tmp_path):
         "not-master",
         "dirty-tree",
         "head-not-origin",
+        "already-released",
+        "tag-check-failed",
         "no-tag",
         "core-changed",
         "command-changed",
@@ -195,6 +207,21 @@ def test_release_guard_blocks(tmp_path, case):
     assert "unscripted" not in proc.stderr, proc.stderr
     ran_ci = any(c[0] == "make" for c in calls)
     assert ran_ci is ("ci_rc" in case), calls
+
+
+def test_an_already_released_version_is_named(tmp_path):
+    proc, _ = _make(tmp_path, "release", remote_tag=f"{OTHER}\trefs/tags/v1.2.3")
+    assert "v1.2.3 is already released" in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("create_rc", [0, 1])
+def test_release_leaves_no_notes_file(tmp_path, create_rc):
+    """A failed `gh release create` stops before the stable push and still cleans up."""
+    proc, calls = _make(tmp_path, "release", create_rc=create_rc)
+    assert (proc.returncode == 0) is (create_rc == 0), proc.stdout + proc.stderr
+    assert any(c[:3] == ["gh", "release", "create"] for c in calls), calls
+    assert any(c[:2] == ["git", "push"] for c in calls) is (create_rc == 0), calls
+    assert not (tmp_path / "work" / ".release-notes.md").exists()
 
 
 @pytest.mark.parametrize(

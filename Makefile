@@ -119,7 +119,7 @@ ci: ## Run the Tests workflow on origin/master (or SHA=<commit>) and wait (CI do
 	gh run watch $$RID --exit-status > /dev/null || { echo "❌ Tests failed: gh run view $$RID"; exit 1; }; \
 	echo "✅ Tests green for $$SHA"
 
-# Release master HEAD: run Tests on that SHA (make ci SHA=...), GitHub release v<version> (notes = the CHANGELOG entry for <version>; an empty one stops the release), then move stable to it.
+# Release master HEAD: refuse a version already tagged on origin, run Tests on that SHA (make ci SHA=...), GitHub release v<version> (notes = the CHANGELOG entry for <version>; an empty one stops the release), then move stable to it.
 # Calls plain `make ci`, not $(MAKE): make runs a $(MAKE) line even under -n, which would run this whole recipe.
 release: ## Release master HEAD: make ci, GitHub release v<version>, move stable (CANARY_OK=1 after make canary-gates when core/ or hooks.json changed, after make canary-commands when a command changed)
 	@set -e; \
@@ -127,6 +127,8 @@ release: ## Release master HEAD: make ci, GitHub release v<version>, move stable
 	test "$$(git branch --show-current)" = master || { echo "❌ not on master"; exit 1; }; \
 	git diff --quiet HEAD || { echo "❌ uncommitted changes"; exit 1; }; \
 	git fetch -q origin master; test "$$SHA" = "$$(git rev-parse origin/master)" || { echo "❌ HEAD is not origin/master"; exit 1; }; \
+	TAKEN=$$(git ls-remote origin "refs/tags/v$$V"); \
+	[ -z "$$TAKEN" ] || { echo "❌ v$$V is already released (tag on origin); bump the version first. If only the stable push failed: git fetch --tags origin && git push origin 'v$$V^{commit}:refs/heads/stable'"; exit 1; }; \
 	PREV=$$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true); \
 	[ -n "$$PREV" ] || [ "$$CANARY_OK" = "1" ] || { echo "❌ no v* tag reachable (git fetch --tags?), so core/ and command changes are unknown — run 'make canary-gates' and 'make canary-commands BASE=<last release>', then CANARY_OK=1"; exit 1; }; \
 	if [ -n "$$PREV" ] && [ -n "$$(git diff --name-only $$PREV..HEAD -- src/superclaude/core src/superclaude/hooks/hooks.json)" ] && [ "$$CANARY_OK" != "1" ]; then \
@@ -135,9 +137,10 @@ release: ## Release master HEAD: make ci, GitHub release v<version>, move stable
 	  echo "❌ a command body changed since $$PREV — run 'make canary-commands' (the probes that invoke it), read report.md, then re-run with CANARY_OK=1"; exit 1; fi; \
 	make --no-print-directory ci SHA=$$SHA; \
 	git fetch -q origin master; test "$$SHA" = "$$(git rev-parse origin/master)" || { echo "❌ origin/master moved during make ci; HEAD $$SHA is no longer what master ships"; exit 1; }; \
+	trap 'rm -f .release-notes.md' EXIT; \
 	awk -v v="$$V" 'index($$0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { if (f) exit } f' CHANGELOG.md > .release-notes.md; \
-	grep -q '[^[:space:]]' .release-notes.md || { rm -f .release-notes.md; echo "❌ CHANGELOG.md has no entry for $$V"; exit 1; }; \
-	gh release create "v$$V" --target "$$SHA" --title "v$$V" --notes-file .release-notes.md; rm -f .release-notes.md; \
+	grep -q '[^[:space:]]' .release-notes.md || { echo "❌ CHANGELOG.md has no entry for $$V"; exit 1; }; \
+	gh release create "v$$V" --target "$$SHA" --title "v$$V" --notes-file .release-notes.md; \
 	git push origin "$$SHA:refs/heads/stable"; \
 	echo "✅ v$$V released; stable → $$SHA"
 
