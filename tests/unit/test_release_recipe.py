@@ -102,16 +102,18 @@ needs_sh = pytest.mark.skipif(
 )
 def test_empty_notes_stop_the_release(tmp_path, version, ok):
     """Runs the recipe's extract + guard lines: an empty entry exits non-zero
-    and leaves no notes file behind."""
+    and the exit trap leaves no notes file behind, whatever the outcome."""
     (tmp_path / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
     script = f"V='{version}'\n" + _recipe_lines(
-        "> .release-notes.md", "grep -q '[^[:space:]]' .release-notes.md"
+        "trap 'rm -f .release-notes.md' EXIT",
+        "> .release-notes.md",
+        "grep -q '[^[:space:]]' .release-notes.md",
     )
     proc = subprocess.run(
         ["sh", "-c", script], cwd=tmp_path, capture_output=True, encoding="utf-8"
     )
     assert (proc.returncode == 0) is ok, proc.stdout + proc.stderr
-    assert (tmp_path / ".release-notes.md").exists() is ok
+    assert not (tmp_path / ".release-notes.md").exists()
 
 
 def test_guard_runs_before_gh_and_the_stable_push():
@@ -119,7 +121,7 @@ def test_guard_runs_before_gh_and_the_stable_push():
     guard = recipe.find("grep -q '[^[:space:]]' .release-notes.md")
     assert guard != -1, "release must refuse empty notes"
     assert guard < recipe.find("gh release create")
-    assert guard < recipe.find("refs/heads/stable")
+    assert guard < recipe.find('git push origin "$$SHA:refs/heads/stable"')
 
 
 _GH_REPO_RE = re.compile(
