@@ -382,6 +382,17 @@ class TestProjectBoundaryAndLock:
 
         assert len(calls) == 1
 
+    def test_state_dir_blocked_by_a_file_is_not_a_held_lock(
+        self, monkeypatch, tmp_path
+    ):
+        # What Windows raises for the case above, so every platform checks it.
+        def blocked(self, *args, **kwargs):
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(hook.Path, "mkdir", blocked)
+
+        assert hook._acquire_lock(tmp_path / "x" / "t.lock") is None
+
 
 class TestRunnerLookupStaysInProject:
     """The test command is looked up only inside the project; a Makefile

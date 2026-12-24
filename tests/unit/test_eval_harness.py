@@ -2180,9 +2180,8 @@ def test_git_changed_does_not_read_an_enclosing_repository(tmp_path):
         ["git", "init", "-b", "main"], cwd=outer, check=True, capture_output=True
     )
     ws, _ = _git_ws(tmp_path)
-    import shutil
-
-    shutil.rmtree(ws / ".git")
+    # Moved, not deleted: git's read-only objects make rmtree fail on Windows.
+    (ws / ".git").rename(tmp_path / "removed-git")
     (ws / "scratch.py").write_text("pass\n", encoding="utf-8")
 
     with pytest.raises(run_eval.GitStatusError):
@@ -2193,9 +2192,8 @@ def test_git_changed_fails_closed_when_git_fails(tmp_path):
     run_eval = _import_run_eval()
     ws, _ = _git_ws(tmp_path)
     (ws / "scratch.py").write_text("pass\n", encoding="utf-8")
-    import shutil
-
-    shutil.rmtree(ws / ".git")
+    # Moved, not deleted: git's read-only objects make rmtree fail on Windows.
+    (ws / ".git").rename(tmp_path / "removed-git")
     # Stop git from finding an enclosing repository above tmp_path.
     (ws / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
 

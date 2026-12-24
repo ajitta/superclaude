@@ -236,9 +236,14 @@ def _acquire_lock(lock: Path) -> bool | None:
     """Take ``lock``: True when taken, False when a live run holds it, None
     when it cannot be made (the run goes ahead unlocked; a lock must never
     stop the hook for good)."""
+    # Apart from the open below: a file where the directory belongs raises
+    # FileExistsError on Windows, which must not read as a held lock.
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
     for _ in range(2):
         try:
-            lock.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             try:
