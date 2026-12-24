@@ -11,6 +11,7 @@ Releases before 4.19.0 are not listed. Their history is the git log; the upstrea
 ### Fixed
 
 - `make release` stops before the Tests run when the version in `pyproject.toml` is already tagged on origin, and says to bump it. It used to run the whole suite first and then fail with GitHub's `Release.tag_name already exists`. A release that fails part-way no longer leaves `.release-notes.md` behind.
+- On Windows, the test-runner hook (`test_runner_hook`) runs the tests when a file sits where its lock directory belongs. It took that for a test run already in progress and skipped them, saying so after every edit.
 
 ## [4.35.1] - 2026-12-23
 
